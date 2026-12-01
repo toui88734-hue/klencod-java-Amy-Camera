@@ -5,8 +5,14 @@ import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.ImageFormat;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
@@ -31,6 +37,7 @@ import android.util.Size;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -38,6 +45,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -77,12 +85,24 @@ public class MainActivity extends Activity {
     private LinearLayout quickZoomBar;
     private SeekBar digitalZoomSeekBar;
 
+    private String selectedFilter = "NORMAL";
+    private LinearLayout filterBar;
+
+    private GradientDrawable makePillBg(String hexColor, float radiusPx) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(radiusPx);
+        bg.setColor(Color.parseColor(hexColor));
+        return bg;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.parseColor("#0B0D10"));
+        rootLayout.setBackgroundColor(Color.parseColor("#080A0D"));
+        rootLayout.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
 
         textureView = new TextureView(this);
         textureView.setLayoutParams(new FrameLayout.LayoutParams(
@@ -91,10 +111,10 @@ public class MainActivity extends Activity {
         ));
 
         statusBadge = new TextView(this);
-        statusBadge.setText("جاري تجهيز الكاميرا...");
+        statusBadge.setText("Ready");
         statusBadge.setTextColor(Color.WHITE);
-        statusBadge.setTextSize(13f);
-        statusBadge.setBackgroundColor(Color.parseColor("#99000000"));
+        statusBadge.setTextSize(12f);
+        statusBadge.setBackground(makePillBg("#AA0E131A", 28f));
         statusBadge.setPadding(24, 12, 24, 12);
 
         FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
@@ -106,66 +126,49 @@ public class MainActivity extends Activity {
         badgeParams.leftMargin = 24;
 
         switchCameraButton = new Button(this);
-        switchCameraButton.setText("تبديل الكاميرا");
+        switchCameraButton.setText("Flip");
         switchCameraButton.setTextColor(Color.WHITE);
         switchCameraButton.setTextSize(12f);
         switchCameraButton.setAllCaps(false);
-        switchCameraButton.setBackgroundColor(Color.parseColor("#991A1F26"));
-        switchCameraButton.setPadding(24, 12, 24, 12);
+        switchCameraButton.setBackground(makePillBg("#BB1C222B", 28f));
+        switchCameraButton.setPadding(26, 10, 26, 10);
 
         FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         switchParams.gravity = Gravity.TOP | Gravity.END;
-        switchParams.topMargin = 64;
+        switchParams.topMargin = 60;
         switchParams.rightMargin = 24;
         switchCameraButton.setOnClickListener(v -> switchCamera());
-
-        shutterButton = new Button(this);
-        shutterButton.setText("التقاط");
-        shutterButton.setTextColor(Color.BLACK);
-        shutterButton.setTextSize(14f);
-        shutterButton.setAllCaps(false);
-
-        GradientDrawable circleBg = new GradientDrawable();
-        circleBg.setShape(GradientDrawable.OVAL);
-        circleBg.setColor(Color.WHITE);
-        circleBg.setStroke(8, Color.parseColor("#66FFFFFF"));
-        shutterButton.setBackground(circleBg);
-
-        int btnSize = 210;
-        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(btnSize, btnSize);
-        shutterParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        shutterParams.bottomMargin = 90;
-        shutterButton.setOnClickListener(v -> takePicture());
 
         zoomBadge = new TextView(this);
         zoomBadge.setText("1.0x");
         zoomBadge.setTextColor(Color.parseColor("#FFD60A"));
-        zoomBadge.setTextSize(14f);
-        zoomBadge.setBackgroundColor(Color.parseColor("#99000000"));
-        zoomBadge.setPadding(22, 10, 22, 10);
+        zoomBadge.setTextSize(13f);
+        zoomBadge.setBackground(makePillBg("#CC0E131A", 24f));
+        zoomBadge.setPadding(24, 8, 24, 8);
 
         FrameLayout.LayoutParams zoomBadgeParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         zoomBadgeParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        zoomBadgeParams.bottomMargin = 390;
+        zoomBadgeParams.bottomMargin = 435;
 
         quickZoomBar = new LinearLayout(this);
         quickZoomBar.setOrientation(LinearLayout.HORIZONTAL);
         quickZoomBar.setGravity(Gravity.CENTER);
-        quickZoomBar.setBackgroundColor(Color.parseColor("#88000000"));
-        quickZoomBar.setPadding(12, 8, 12, 8);
+        quickZoomBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        quickZoomBar.setBackground(makePillBg("#990E131A", 32f));
+        quickZoomBar.setPadding(10, 8, 10, 8);
 
         FrameLayout.LayoutParams quickZoomParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        quickZoomParams.gravity = Gravity.BOTTOM;
-        quickZoomParams.bottomMargin = 315;
+        quickZoomParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        quickZoomParams.bottomMargin = 365;
 
         float[] opticalZooms = {0.5f, 1.0f, 3.0f, 6.0f, 10.0f};
         for (float z : opticalZooms) {
@@ -175,13 +178,15 @@ public class MainActivity extends Activity {
             zBtn.setTextColor(Color.WHITE);
             zBtn.setTextSize(11f);
             zBtn.setAllCaps(false);
-            zBtn.setBackgroundColor(Color.parseColor("#661E242B"));
-            zBtn.setPadding(14, 6, 14, 6);
+            zBtn.setMinWidth(0);
+            zBtn.setMinimumWidth(0);
+            zBtn.setBackground(makePillBg("#66232A34", 22f));
+            zBtn.setPadding(18, 6, 18, 6);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
             );
-            lp.setMargins(8, 0, 8, 0);
+            lp.setMargins(6, 0, 6, 0);
             zBtn.setLayoutParams(lp);
             zBtn.setOnClickListener(v -> applyZoom(z));
             quickZoomBar.addView(zBtn);
@@ -196,9 +201,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         seekParams.gravity = Gravity.BOTTOM;
-        seekParams.bottomMargin = 255;
-        seekParams.leftMargin = 40;
-        seekParams.rightMargin = 40;
+        seekParams.bottomMargin = 310;
+        seekParams.leftMargin = 48;
+        seekParams.rightMargin = 48;
 
         digitalZoomSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -217,20 +222,140 @@ public class MainActivity extends Activity {
             }
         });
 
+        filterBar = new LinearLayout(this);
+        filterBar.setOrientation(LinearLayout.HORIZONTAL);
+        filterBar.setGravity(Gravity.CENTER);
+        filterBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        filterBar.setBackground(makePillBg("#990E131A", 28f));
+        filterBar.setPadding(10, 6, 10, 6);
+
+        FrameLayout.LayoutParams filterBarParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        filterBarParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        filterBarParams.bottomMargin = 245;
+
+        String[][] filters = {
+                {"NORMAL", "Raw"},
+                {"BW", "B&W"},
+                {"WARM", "Warm"},
+                {"CONTRAST", "Pop"}
+        };
+        for (String[] f : filters) {
+            String key = f[0];
+            String title = f[1];
+            Button fBtn = new Button(this);
+            fBtn.setText(title);
+            fBtn.setTextColor(key.equals(selectedFilter) ? Color.parseColor("#FFD60A") : Color.WHITE);
+            fBtn.setTextSize(11f);
+            fBtn.setAllCaps(false);
+            fBtn.setMinWidth(0);
+            fBtn.setMinimumWidth(0);
+            fBtn.setBackground(makePillBg("#66232A34", 20f));
+            fBtn.setPadding(16, 6, 16, 6);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            flp.setMargins(6, 0, 6, 0);
+            fBtn.setLayoutParams(flp);
+            fBtn.setOnClickListener(v -> {
+                selectedFilter = key;
+                updateFilterButtonsUi();
+                statusBadge.setText("Filter: " + title);
+            });
+            filterBar.addView(fBtn);
+        }
+
+        shutterButton = new Button(this);
+        shutterButton.setText("");
+        shutterButton.setAllCaps(false);
+
+        GradientDrawable circleBg = new GradientDrawable();
+        circleBg.setShape(GradientDrawable.OVAL);
+        circleBg.setColor(Color.WHITE);
+        circleBg.setStroke(10, Color.parseColor("#88FFFFFF"));
+        shutterButton.setBackground(circleBg);
+
+        int btnSize = 185;
+        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(btnSize, btnSize);
+        shutterParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        shutterParams.bottomMargin = 45;
+        shutterButton.setOnClickListener(v -> takePicture());
+
         rootLayout.addView(textureView);
         rootLayout.addView(statusBadge, badgeParams);
         rootLayout.addView(switchCameraButton, switchParams);
-        rootLayout.addView(shutterButton, shutterParams);
         rootLayout.addView(zoomBadge, zoomBadgeParams);
         rootLayout.addView(quickZoomBar, quickZoomParams);
         rootLayout.addView(digitalZoomSeekBar, seekParams);
+        rootLayout.addView(filterBar, filterBarParams);
+        rootLayout.addView(shutterButton, shutterParams);
 
         setContentView(rootLayout);
 
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
         checkPermissionAndStart();
+    }    private void updateFilterButtonsUi() {
+        if (filterBar == null) {
+            return;
+        }
+        String[] keys = {"NORMAL", "BW", "WARM", "CONTRAST"};
+        for (int i = 0; i < filterBar.getChildCount() && i < keys.length; i++) {
+            View child = filterBar.getChildAt(i);
+            if (child instanceof Button) {
+                Button btn = (Button) child;
+                boolean active = keys[i].equals(selectedFilter);
+                btn.setTextColor(active ? Color.parseColor("#FFD60A") : Color.WHITE);
+            }
+        }
     }
-        private void applyZoom(float zoomValue) {
+
+    private byte[] processImageFilter(byte[] jpegBytes) {
+        if ("NORMAL".equals(selectedFilter)) {
+            return jpegBytes;
+        }
+        Bitmap src = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
+        if (src == null) {
+            return jpegBytes;
+        }
+        Bitmap out = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ColorMatrix cm = new ColorMatrix();
+
+        if ("BW".equals(selectedFilter)) {
+            cm.setSaturation(0f);
+        } else if ("WARM".equals(selectedFilter)) {
+            cm.set(new float[]{
+                    1.15f, 0f, 0f, 0f, 12f,
+                    0f, 1.03f, 0f, 0f, 4f,
+                    0f, 0f, 0.88f, 0f, -8f,
+                    0f, 0f, 0f, 1f, 0f
+            });
+        } else if ("CONTRAST".equals(selectedFilter)) {
+            float contrast = 1.25f;
+            float translate = (-0.5f * contrast + 0.5f) * 255f;
+            cm.set(new float[]{
+                    contrast, 0f, 0f, 0f, translate,
+                    0f, contrast, 0f, 0f, translate,
+                    0f, 0f, contrast, 0f, translate,
+                    0f, 0f, 0f, 1f, 0f
+            });
+        }
+
+        paint.setColorFilter(new ColorMatrixColorFilter(cm));
+        canvas.drawBitmap(src, 0f, 0f, paint);
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        out.compress(Bitmap.CompressFormat.JPEG, 95, baos);
+        src.recycle();
+        out.recycle();
+        return baos.toByteArray();
+    }
+
+    private void applyZoom(float zoomValue) {
         currentZoom = Math.max(minZoom, Math.min(maxZoom, zoomValue));
         String text = (currentZoom == (int) currentZoom)
                 ? ((int) currentZoom) + "x"
@@ -299,7 +424,7 @@ public class MainActivity extends Activity {
 
     private void switchCamera() {
         if (cameraIdsList == null || cameraIdsList.length <= 1) {
-            statusBadge.setText("لا توجد كاميرا إضافية للتبديل");
+            statusBadge.setText("No extra camera");
             return;
         }
         closeCamera();
@@ -311,7 +436,7 @@ public class MainActivity extends Activity {
         try {
             cameraIdsList = cameraManager.getCameraIdList();
             if (cameraIdsList.length == 0) {
-                statusBadge.setText("لم يتم العثور على كاميرا");
+                statusBadge.setText("No camera found");
                 return;
             }
 
@@ -346,7 +471,7 @@ public class MainActivity extends Activity {
 
             cameraManager.openCamera(cameraId, stateCallback, backgroundHandler);
         } catch (CameraAccessException e) {
-            statusBadge.setText("تعذر الوصول إلى الكاميرا");
+            statusBadge.setText("Camera access error");
         }
     }
 
@@ -398,7 +523,8 @@ public class MainActivity extends Activity {
         }
         return largest;
     }
-        private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
+
+    private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
         @Override
         public void onOpened(CameraDevice camera) {
             cameraDevice = camera;
@@ -409,14 +535,14 @@ public class MainActivity extends Activity {
         public void onDisconnected(CameraDevice camera) {
             camera.close();
             cameraDevice = null;
-            runOnUiThread(() -> statusBadge.setText("تم فصل الكاميرا"));
+            runOnUiThread(() -> statusBadge.setText("Camera disconnected"));
         }
 
         @Override
         public void onError(CameraDevice camera, int error) {
             camera.close();
             cameraDevice = null;
-            runOnUiThread(() -> statusBadge.setText("خطأ في تشغيل الكاميرا: " + error));
+            runOnUiThread(() -> statusBadge.setText("Camera error: " + error));
         }
     };
 
@@ -457,21 +583,21 @@ public class MainActivity extends Activity {
                                 );
                                 CaptureRequest previewRequest = previewRequestBuilder.build();
                                 captureSession.setRepeatingRequest(previewRequest, null, backgroundHandler);
-                                runOnUiThread(() -> statusBadge.setText("الكاميرا #" + cameraId + " نشطة"));
+                                runOnUiThread(() -> statusBadge.setText("Cam #" + cameraId));
                             } catch (CameraAccessException e) {
-                                runOnUiThread(() -> statusBadge.setText("فشل بدء بث المعاينة"));
+                                runOnUiThread(() -> statusBadge.setText("Preview failed"));
                             }
                         }
 
                         @Override
                         public void onConfigureFailed(CameraCaptureSession session) {
-                            runOnUiThread(() -> statusBadge.setText("فشل إعداد جلسة الكاميرا"));
+                            runOnUiThread(() -> statusBadge.setText("Session failed"));
                         }
                     },
                     backgroundHandler
             );
         } catch (CameraAccessException e) {
-            runOnUiThread(() -> statusBadge.setText("خطأ في إنشاء جلسة الكاميرا"));
+            runOnUiThread(() -> statusBadge.setText("Session error"));
         }
     }
 
@@ -480,7 +606,7 @@ public class MainActivity extends Activity {
             return;
         }
         isCapturing = true;
-        runOnUiThread(() -> statusBadge.setText("جاري التقاط الصورة..."));
+        runOnUiThread(() -> statusBadge.setText("Capturing..."));
 
         try {
             CaptureRequest.Builder captureBuilder =
@@ -505,7 +631,7 @@ public class MainActivity extends Activity {
             }, backgroundHandler);
         } catch (CameraAccessException e) {
             isCapturing = false;
-            runOnUiThread(() -> statusBadge.setText("تعذر التقاط الصورة"));
+            runOnUiThread(() -> statusBadge.setText("Capture failed"));
         }
     }
 
@@ -546,12 +672,13 @@ public class MainActivity extends Activity {
             byte[] bytes = new byte[buffer.remaining()];
             buffer.get(bytes);
 
-            boolean saved = saveJpegToGallery(bytes);
+            byte[] processedBytes = processImageFilter(bytes);
+            boolean saved = saveJpegToGallery(processedBytes);
             runOnUiThread(() -> {
                 if (saved) {
-                    statusBadge.setText("تم حفظ الصورة في الاستوديو");
+                    statusBadge.setText("Saved (" + selectedFilter + ")");
                 } else {
-                    statusBadge.setText("تعذر حفظ الصورة");
+                    statusBadge.setText("Save failed");
                 }
             });
         } finally {
@@ -653,8 +780,10 @@ public class MainActivity extends Activity {
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 checkPermissionAndStart();
             } else {
-                statusBadge.setText("إذن الكاميرا مطلوب لتشغيل الكاميرا");
+                statusBadge.setText("Camera permission required");
             }
         }
     }
 }
+
+    
