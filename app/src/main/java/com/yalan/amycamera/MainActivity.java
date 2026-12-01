@@ -51,8 +51,11 @@ public class MainActivity extends Activity {
     private TextureView textureView;
     private TextView statusBadge;
     private Button shutterButton;
+    private Button switchCameraButton;
 
     private CameraManager cameraManager;
+    private String[] cameraIdsList = new String[0];
+    private int currentCameraIndex = 0;
     private String cameraId;
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
@@ -80,16 +83,34 @@ public class MainActivity extends Activity {
         statusBadge = new TextView(this);
         statusBadge.setText("جاري تجهيز الكاميرا...");
         statusBadge.setTextColor(Color.WHITE);
-        statusBadge.setTextSize(14f);
+        statusBadge.setTextSize(13f);
         statusBadge.setBackgroundColor(Color.parseColor("#99000000"));
-        statusBadge.setPadding(28, 14, 28, 14);
+        statusBadge.setPadding(24, 12, 24, 12);
 
         FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        badgeParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        badgeParams.gravity = Gravity.TOP | Gravity.START;
         badgeParams.topMargin = 64;
+        badgeParams.leftMargin = 24;
+
+        switchCameraButton = new Button(this);
+        switchCameraButton.setText("تبديل الكاميرا");
+        switchCameraButton.setTextColor(Color.WHITE);
+        switchCameraButton.setTextSize(12f);
+        switchCameraButton.setAllCaps(false);
+        switchCameraButton.setBackgroundColor(Color.parseColor("#991A1F26"));
+        switchCameraButton.setPadding(24, 12, 24, 12);
+
+        FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        switchParams.gravity = Gravity.TOP | Gravity.END;
+        switchParams.topMargin = 64;
+        switchParams.rightMargin = 24;
+        switchCameraButton.setOnClickListener(v -> switchCamera());
 
         shutterButton = new Button(this);
         shutterButton.setText("التقاط");
@@ -107,11 +128,11 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(btnSize, btnSize);
         shutterParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         shutterParams.bottomMargin = 90;
-
         shutterButton.setOnClickListener(v -> takePicture());
 
         rootLayout.addView(textureView);
         rootLayout.addView(statusBadge, badgeParams);
+        rootLayout.addView(switchCameraButton, switchParams);
         rootLayout.addView(shutterButton, shutterParams);
         setContentView(rootLayout);
 
@@ -153,13 +174,28 @@ public class MainActivity extends Activity {
         }
     };
 
+    private void switchCamera() {
+        if (cameraIdsList == null || cameraIdsList.length <= 1) {
+            statusBadge.setText("لا توجد كاميرا إضافية للتبديل");
+            return;
+        }
+        closeCamera();
+        currentCameraIndex = (currentCameraIndex + 1) % cameraIdsList.length;
+        setupAndOpenCamera(textureView.getWidth(), textureView.getHeight());
+    }
+
     private void setupAndOpenCamera(int width, int height) {
         try {
-            cameraId = findBackCameraId();
-            if (cameraId == null) {
-                statusBadge.setText("لم يتم العثور على كاميرا خلفية");
+            cameraIdsList = cameraManager.getCameraIdList();
+            if (cameraIdsList.length == 0) {
+                statusBadge.setText("لم يتم العثور على كاميرا");
                 return;
             }
+
+            if (currentCameraIndex < 0 || currentCameraIndex >= cameraIdsList.length) {
+                currentCameraIndex = findInitialBackCameraIndex(cameraIdsList);
+            }
+            cameraId = cameraIdsList[currentCameraIndex];
 
             CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(cameraId);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
@@ -191,16 +227,18 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String findBackCameraId() throws CameraAccessException {
-        for (String id : cameraManager.getCameraIdList()) {
-            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(id);
-            Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
-            if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                return id;
+    private int findInitialBackCameraIndex(String[] ids) {
+        for (int i = 0; i < ids.length; i++) {
+            try {
+                CameraCharacteristics chars = cameraManager.getCameraCharacteristics(ids[i]);
+                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    return i;
+                }
+            } catch (CameraAccessException ignored) {
             }
         }
-        String[] ids = cameraManager.getCameraIdList();
-        return ids.length > 0 ? ids[0] : null;
+        return 0;
     }
 
     private Size chooseBestSize(Size[] choices, int width, int height) {
@@ -297,7 +335,7 @@ public class MainActivity extends Activity {
                                 );
                                 CaptureRequest previewRequest = previewRequestBuilder.build();
                                 captureSession.setRepeatingRequest(previewRequest, null, backgroundHandler);
-                                runOnUiThread(() -> statusBadge.setText("المعاينة الحية نشطة - جاهز للتصوير"));
+                                runOnUiThread(() -> statusBadge.setText("الكاميرا #" + cameraId + " نشطة"));
                             } catch (CameraAccessException e) {
                                 runOnUiThread(() -> statusBadge.setText("فشل بدء بث المعاينة"));
                             }
@@ -338,8 +376,8 @@ public class MainActivity extends Activity {
             captureSession.capture(captureBuilder.build(), new CameraCaptureSession.CaptureCallback() {
                 @Override
                 public void onCaptureCompleted(CameraCaptureSession session,
-                                           CaptureRequest request,
-                                           TotalCaptureResult result) {
+                                               CaptureRequest request,
+                                               TotalCaptureResult result) {
                     unlockFocusAndResumePreview();
                 }
             }, backgroundHandler);
@@ -360,141 +398,5 @@ public class MainActivity extends Activity {
         }
     }
 
-    private int getJpegOrientation(int rotation) {
-        switch (rotation) {
-            case Surface.ROTATION_0:
-                return 90;
-            case Surface.ROTATION_90:
-                return 0;
-            case Surface.ROTATION_180:
-                return 270;
-            case Surface.ROTATION_270:
-                return 180;
-            default:
-                return 90;
-        }
-    }
-
-    private final ImageReader.OnImageAvailableListener onImageAvailableListener = reader -> {
-        Image image = null;
-        try {
-            image = reader.acquireLatestImage();
-            if (image == null) {
-                return;
-            }
-            ByteBuffer buffer = image.getPlanes()[0].getBuffer();
-            byte[] bytes = new byte[buffer.remaining()];
-            buffer.get(bytes);
-
-            boolean saved = saveJpegToGallery(bytes);
-            runOnUiThread(() -> {
-                if (saved) {
-                    statusBadge.setText("تم حفظ الصورة في الاستوديو");
-                } else {
-                    statusBadge.setText("تعذر حفظ الصورة");
-                }
-            });
-        } finally {
-            if (image != null) {
-                image.close();
-            }
-        }
-    };
-
-    private boolean saveJpegToGallery(byte[] jpegData) {
-        String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        String fileName = "AmyCamera_" + timeStamp + ".jpg";
-
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
-        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AmyCamera");
-            values.put(MediaStore.Images.Media.IS_PENDING, 1);
-        }
-
-        Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) {
-            return false;
-        }
-
-        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-            if (out == null) {
-                return false;
-            }
-            out.write(jpegData);
-            out.flush();
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear();
-                values.put(MediaStore.Images.Media.IS_PENDING, 0);
-                getContentResolver().update(uri, values, null, null);
-            }
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
-    private void startBackgroundThread() {
-        if (backgroundThread == null) {
-            backgroundThread = new HandlerThread("CameraBackground");
-            backgroundThread.start();
-            backgroundHandler = new Handler(backgroundThread.getLooper());
-        }
-    }
-
-    private void stopBackgroundThread() {
-        if (backgroundThread != null) {
-            backgroundThread.quitSafely();
-            try {
-                backgroundThread.join();
-                backgroundThread = null;
-                backgroundHandler = null;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    private void closeCamera() {
-        if (captureSession != null) {
-            captureSession.close();
-            captureSession = null;
-        }
-        if (cameraDevice != null) {
-            cameraDevice.close();
-            cameraDevice = null;
-        }
-        if (imageReader != null) {
-            imageReader.close();
-            imageReader = null;
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        checkPermissionAndStart();
-    }
-
-    @Override
-    protected void onPause() {
-        closeCamera();
-        stopBackgroundThread();
-        super.onPause();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == CAMERA_REQ_CODE) {
-            if (grantResults != null && grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                checkPermissionAndStart();
-            } else {
-                statusBadge.setText("إذن الكاميرا مطلوب لتشغيل الكاميرا");
-            }
-        }
-    }
-}
+    private int getJ
+    
