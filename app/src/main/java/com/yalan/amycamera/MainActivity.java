@@ -1,74 +1,62 @@
 package com.yalan.amycamera;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
-import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Activity {
 
-    private static final int CAMERA_PERMISSION_CODE = 101;
-    private TextView statusText;
+    private static final int REQ_CAMERA = 1001;
+    private TextView infoView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.parseColor("#111317"));
-        root.setPadding(40, 40, 40, 40);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setBackgroundColor(Color.parseColor("#101216"));
+        layout.setPadding(48, 48, 48, 48);
 
-        statusText = new TextView(this);
-        statusText.setText("جاري التحقق من صلاحية الكاميرا...");
-        statusText.setTextColor(Color.WHITE);
-        statusText.setTextSize(18f);
-        statusText.setGravity(Gravity.CENTER);
+        infoView = new TextView(this);
+        infoView.setText("Amy Camera - جاهز لفحص الكاميرا");
+        infoView.setTextColor(Color.WHITE);
+        infoView.setTextSize(18f);
+        infoView.setGravity(Gravity.CENTER);
 
-        root.addView(statusText);
-        setContentView(root);
+        layout.addView(infoView);
+        setContentView(layout);
 
-        checkCameraPermission();
+        verifyCameraPermission();
     }
 
-    private void checkCameraPermission() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                == PackageManager.PERMISSION_GRANTED) {
-            onCameraReady();
+    private void verifyCameraPermission() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            showReadyState();
         } else {
-            ActivityCompat.requestPermissions(
-                    this,
-                    new String[]{Manifest.permission.CAMERA},
-                    CAMERA_PERMISSION_CODE
-            );
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
         }
     }
 
-    private void onCameraReady() {
-        statusText.setText("تم منح إذن الكاميرا بنجاح\nالخطوة القادمة: تشغيل المعاينة الحية");
+    private void showReadyState() {
+        infoView.setText("تم تفعيل إذن الكاميرا بنجاح\nجاهزون للخطوة التالية: المعاينة");
     }
 
     @Override
-    public void onRequestPermissionsResult(
-            int requestCode,
-            @NonNull String[] permissions,
-            @NonNull int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == CAMERA_PERMISSION_CODE) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                onCameraReady();
+        if (requestCode == REQ_CAMERA) {
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                showReadyState();
             } else {
-                statusText.setText("لم يتم منح إذن الكاميرا\nفعّلي الصلاحية من إعدادات التطبيق");
-                Toast.makeText(this, "إذن الكاميرا مطلوب", Toast.LENGTH_SHORT).show();
+                infoView.setText("لم يتم منح إذن الكاميرا\nفعّلي الإذن من إعدادات التطبيق");
             }
         }
     }
