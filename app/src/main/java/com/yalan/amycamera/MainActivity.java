@@ -35,8 +35,6 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import androidx.annotation.NonNull;
-
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -242,20 +240,20 @@ public class MainActivity extends Activity {
 
     private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
         @Override
-        public void onOpened(@NonNull CameraDevice camera) {
+        public void onOpened(CameraDevice camera) {
             cameraDevice = camera;
             createCameraPreviewSession();
         }
 
         @Override
-        public void onDisconnected(@NonNull CameraDevice camera) {
+        public void onDisconnected(CameraDevice camera) {
             camera.close();
             cameraDevice = null;
             runOnUiThread(() -> statusBadge.setText("تم فصل الكاميرا"));
         }
 
         @Override
-        public void onError(@NonNull CameraDevice camera, int error) {
+        public void onError(CameraDevice camera, int error) {
             camera.close();
             cameraDevice = null;
             runOnUiThread(() -> statusBadge.setText("خطأ في تشغيل الكاميرا: " + error));
@@ -287,7 +285,7 @@ public class MainActivity extends Activity {
                     Arrays.asList(previewSurface, captureSurface),
                     new CameraCaptureSession.StateCallback() {
                         @Override
-                        public void onConfigured(@NonNull CameraCaptureSession session) {
+                        public void onConfigured(CameraCaptureSession session) {
                             if (cameraDevice == null) {
                                 return;
                             }
@@ -306,7 +304,7 @@ public class MainActivity extends Activity {
                         }
 
                         @Override
-                        public void onConfigureFailed(@NonNull CameraCaptureSession session) {
+                        public void onConfigureFailed(CameraCaptureSession session) {
                             runOnUiThread(() -> statusBadge.setText("فشل إعداد جلسة الكاميرا"));
                         }
                     },
@@ -339,9 +337,9 @@ public class MainActivity extends Activity {
             captureSession.stopRepeating();
             captureSession.capture(captureBuilder.build(), new CameraCaptureSession.CaptureCallback() {
                 @Override
-                public void onCaptureCompleted(@NonNull CameraCaptureSession session,
-                                           @NonNull CaptureRequest request,
-                                           @NonNull TotalCaptureResult result) {
+                public void onCaptureCompleted(CameraCaptureSession session,
+                                           CaptureRequest request,
+                                           TotalCaptureResult result) {
                     unlockFocusAndResumePreview();
                 }
             }, backgroundHandler);
@@ -488,10 +486,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == CAMERA_REQ_CODE) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 checkPermissionAndStart();
             } else {
                 statusBadge.setText("إذن الكاميرا مطلوب لتشغيل الكاميرا");
