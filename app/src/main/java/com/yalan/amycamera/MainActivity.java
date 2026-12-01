@@ -2,10 +2,14 @@ package com.yalan.amycamera;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.Gravity;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -13,6 +17,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_CAMERA = 1001;
     private TextView infoView;
+    private Button settingsBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -30,10 +35,35 @@ public class MainActivity extends Activity {
         infoView.setTextSize(18f);
         infoView.setGravity(Gravity.CENTER);
 
+        settingsBtn = new Button(this);
+        settingsBtn.setText("فتح إعدادات التطبيق");
+        settingsBtn.setAllCaps(false);
+        settingsBtn.setOnClickListener(v -> {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            Uri uri = Uri.fromParts("package", getPackageName(), null);
+            intent.setData(uri);
+            startActivity(intent);
+        });
+
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        btnParams.topMargin = 32;
+
         layout.addView(infoView);
+        layout.addView(settingsBtn, btnParams);
         setContentView(layout);
 
         verifyCameraPermission();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            showReadyState();
+        }
     }
 
     private void verifyCameraPermission() {
@@ -45,7 +75,7 @@ public class MainActivity extends Activity {
     }
 
     private void showReadyState() {
-        infoView.setText("تم تفعيل إذن الكاميرا بنجاح\nجاهزون للخطوة التالية: المعاينة");
+        infoView.setText("تم تفعيل إذن الكاميرا بنجاح\nجاهزون للخطوة التالية: المعاينة الحية");
     }
 
     @Override
