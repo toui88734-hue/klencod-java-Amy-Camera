@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraAccessException;
@@ -33,6 +34,8 @@ import android.view.TextureView;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -66,6 +69,13 @@ public class MainActivity extends Activity {
     private HandlerThread backgroundThread;
     private Handler backgroundHandler;
     private boolean isCapturing = false;
+
+    private float currentZoom = 1.0f;
+    private float minZoom = 0.5f;
+    private float maxZoom = 120.0f;
+    private TextView zoomBadge;
+    private LinearLayout quickZoomBar;
+    private SeekBar digitalZoomSeekBar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -130,14 +140,127 @@ public class MainActivity extends Activity {
         shutterParams.bottomMargin = 90;
         shutterButton.setOnClickListener(v -> takePicture());
 
+        zoomBadge = new TextView(this);
+        zoomBadge.setText("1.0x");
+        zoomBadge.setTextColor(Color.parseColor("#FFD60A"));
+        zoomBadge.setTextSize(14f);
+        zoomBadge.setBackgroundColor(Color.parseColor("#99000000"));
+        zoomBadge.setPadding(22, 10, 22, 10);
+
+        FrameLayout.LayoutParams zoomBadgeParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        zoomBadgeParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        zoomBadgeParams.bottomMargin = 390;
+
+        quickZoomBar = new LinearLayout(this);
+        quickZoomBar.setOrientation(LinearLayout.HORIZONTAL);
+        quickZoomBar.setGravity(Gravity.CENTER);
+        quickZoomBar.setBackgroundColor(Color.parseColor("#88000000"));
+        quickZoomBar.setPadding(12, 8, 12, 8);
+
+        FrameLayout.LayoutParams quickZoomParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        quickZoomParams.gravity = Gravity.BOTTOM;
+        quickZoomParams.bottomMargin = 315;
+
+        float[] opticalZooms = {0.5f, 1.0f, 3.0f, 6.0f, 10.0f};
+        for (float z : opticalZooms) {
+            Button zBtn = new Button(this);
+            String label = (z == (int) z) ? ((int) z) + "x" : z + "x";
+            zBtn.setText(label);
+            zBtn.setTextColor(Color.WHITE);
+            zBtn.setTextSize(11f);
+            zBtn.setAllCaps(false);
+            zBtn.setBackgroundColor(Color.parseColor("#661E242B"));
+            zBtn.setPadding(14, 6, 14, 6);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            lp.setMargins(8, 0, 8, 0);
+            zBtn.setLayoutParams(lp);
+            zBtn.setOnClickListener(v -> applyZoom(z));
+            quickZoomBar.addView(zBtn);
+        }
+
+        digitalZoomSeekBar = new SeekBar(this);
+        digitalZoomSeekBar.setMax(109);
+        digitalZoomSeekBar.setProgress(0);
+
+        FrameLayout.LayoutParams seekParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        seekParams.gravity = Gravity.BOTTOM;
+        seekParams.bottomMargin = 255;
+        seekParams.leftMargin = 40;
+        seekParams.rightMargin = 40;
+
+        digitalZoomSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser) {
+                    applyZoom(11.0f + progress);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+
         rootLayout.addView(textureView);
         rootLayout.addView(statusBadge, badgeParams);
         rootLayout.addView(switchCameraButton, switchParams);
         rootLayout.addView(shutterButton, shutterParams);
+        rootLayout.addView(zoomBadge, zoomBadgeParams);
+        rootLayout.addView(quickZoomBar, quickZoomParams);
+        rootLayout.addView(digitalZoomSeekBar, seekParams);
+
         setContentView(rootLayout);
 
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
         checkPermissionAndStart();
+    }
+        private void applyZoom(float zoomValue) {
+        currentZoom = Math.max(minZoom, Math.min(maxZoom, zoomValue));
+        String text = (currentZoom == (int) currentZoom)
+                ? ((int) currentZoom) + "x"
+                : String.format(Locale.US, "%.1fx", currentZoom);
+        if (zoomBadge != null) {
+            zoomBadge.setText(text);
+        }
+
+        if (cameraDevice == null || captureSession == null || previewRequestBuilder == null || cameraId == null) {
+            return;
+        }
+
+        try {
+            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(cameraId);
+            Rect activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            if (activeArray == null) {
+                return;
+            }
+
+            float effectiveZoom = Math.max(1.0f, currentZoom);
+            int cropWidth = (int) (activeArray.width() / effectiveZoom);
+            int cropHeight = (int) (activeArray.height() / effectiveZoom);
+            int cropX = (activeArray.width() - cropWidth) / 2;
+            int cropY = (activeArray.height() - cropHeight) / 2;
+            Rect cropRect = new Rect(cropX, cropY, cropX + cropWidth, cropY + cropHeight);
+
+            previewRequestBuilder.set(CaptureRequest.SCALER_CROP_REGION, cropRect);
+            captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, backgroundHandler);
+        } catch (CameraAccessException ignored) {
+        }
     }
 
     private void checkPermissionAndStart() {
@@ -275,8 +398,7 @@ public class MainActivity extends Activity {
         }
         return largest;
     }
-
-    private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
+        private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
         @Override
         public void onOpened(CameraDevice camera) {
             cameraDevice = camera;
@@ -530,7 +652,7 @@ public class MainActivity extends Activity {
             if (grantResults != null && grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 checkPermissionAndStart();
-                } else {
+            } else {
                 statusBadge.setText("إذن الكاميرا مطلوب لتشغيل الكاميرا");
             }
         }
