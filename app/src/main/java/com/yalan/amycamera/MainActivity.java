@@ -468,8 +468,7 @@ public class MainActivity extends Activity {
 
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
         checkPermissionAndStart();
-    }
-        private void toggleFiltersDrawer() {
+    }    private void toggleFiltersDrawer() {
         showFiltersDrawer = !showFiltersDrawer;
         if (filterDrawerContainer != null) {
             filterDrawerContainer.setVisibility(showFiltersDrawer ? View.VISIBLE : View.GONE);
@@ -546,8 +545,120 @@ public class MainActivity extends Activity {
             CameraCharacteristics chars = cameraManager.getCameraCharacteristics(cameraId);
             android.util.Range<Integer> range = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
             if (range != null) {
-                int clamped = Math.max(range.getLower(), Math.min(range
-                    private void applyZoom(float zoomValue) {
+                int clamped = Math.max(range.getLower(), Math.min(range.getUpper(), step));
+                previewRequestBuilder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clamped);
+                captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, backgroundHandler);
+            }
+        } catch (CameraAccessException ignored) {
+        }
+    }
+
+    private byte[] processImageFilter(byte[] jpegBytes) {
+        if ("ORIGINAL".equals(selectedFilter)) {
+            return jpegBytes;
+        }
+        Bitmap src = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
+        if (src == null) {
+            return jpegBytes;
+        }
+        Bitmap out = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ColorMatrix cm = new ColorMatrix();
+
+        if ("BW_MONO".equals(selectedFilter)) {
+            cm.setSaturation(0f);
+        } else if ("SPRING_BLOOM".equals(selectedFilter)) {
+            ColorMatrix sat = new ColorMatrix();
+            sat.setSaturation(1.12f);
+            ColorMatrix warm = new ColorMatrix(new float[]{
+                    1.08f, 0f, 0f, 0f, 10f,
+                    0f, 1.04f, 0f, 0f, 6f,
+                    0f, 0f, 0.96f, 0f, 4f,
+                    0f, 0f, 0f, 1f, 0f
+            });
+            sat.postConcat(warm);
+            cm = sat;
+        } else if ("NEON_800T".equals(selectedFilter)) {
+            cm.set(new float[]{
+                    1.22f, 0f, 0.08f, 0f, -8f,
+                    0f, 1.05f, 0.06f, 0f, -4f,
+                    0.06f, 0f, 1.28f, 0f, 10f,
+                    0f, 0f, 0f, 1f, 0f
+            });
+        } else if ("WARM_FILM".equals(selectedFilter)) {
+            cm.set(new float[]{
+                    1.16f, 0f, 0f, 0f, 12f,
+                    0f, 1.03f, 0f, 0f, 4f,
+                    0f, 0f, 0.88f, 0f, -8f,
+                    0f, 0f, 0f, 1f, 0f
+            });
+        }
+
+        paint.setColorFilter(new ColorMatrixColorFilter(cm));
+        canvas.drawBitmap(src, 0f, 0f, paint);
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        out.compress(Bitmap.CompressFormat.JPEG, 95, baos);
+        src.recycle();
+        out.recycle();
+        return baos.toByteArray();
+    }
+
+    private void openLastPhotoOrGallery() {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        if (lastSavedUri != null) {
+            intent.setDataAndType(lastSavedUri, "image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } else {
+            intent.setType("image/*");
+            intent.setAction(Intent.ACTION_PICK);
+        }
+        try {
+            startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class GuideOverlayView extends View {
+        private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint crossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        GuideOverlayView(Context context) {
+            super(context);
+            linePaint.setColor(Color.parseColor("#55FFFFFF"));
+            linePaint.setStyle(Paint.Style.STROKE);
+            linePaint.setStrokeWidth(2f);
+            linePaint.setPathEffect(new DashPathEffect(new float[]{12f, 8f}, 0f));
+
+            crossPaint.setColor(Color.parseColor("#AAFFFFFF"));
+            crossPaint.setStrokeWidth(3f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float arm = 26f;
+
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, crossPaint);
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, crossPaint);
+
+            if (!((MainActivity) getContext()).showGrid) {
+                return;
+            }
+            float w3 = w / 3f;
+            float h3 = h / 3f;
+            canvas.drawLine(w3, 0, w3, h, linePaint);
+            canvas.drawLine(w3 * 2, 0, w3 * 2, h, linePaint);
+            canvas.drawLine(0, h3, w, h3, linePaint);
+            canvas.drawLine(0, h3 * 2, w, h3 * 2, linePaint);
+        }
+    }
+        private void applyZoom(float zoomValue) {
         currentZoom = Math.max(minZoom, Math.min(maxZoom, zoomValue));
         String text = (currentZoom == (int) currentZoom)
                 ? ((int) currentZoom) + "x"
@@ -993,3 +1104,5 @@ public class MainActivity extends Activity {
         }
     }
 }
+
+    
