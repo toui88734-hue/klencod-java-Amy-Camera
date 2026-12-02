@@ -1,177 +1,248 @@
-import SwiftUI
+// MainActivity.kt
+package com.example.cameraapp
 
-struct CameraView: View {
-    // متغيرات الحالة للتحكم في الواجهة
-    @State private var selectedZoom: String = "1x"
-    @State private var selectedMode: String = "PHOTO"
-    @State private var isFlashOn: Bool = false
-    
-    let modes = ["CINEMATIC", "VIDEO", "PHOTO", "PORTRAIT", "PANO"]
-    let zooms = [".5", "1x", "2", "3"]
-    
-    var body: some View {
-        ZStack {
-            // لون الخلفية الأسود العام
-            Color.black.ignoresSafeArea()
-            
-            VStack(spacing: 0) {
-                // 1. الشريط العلوي (Top Bar)
-                topBar
-                
-                // 2. شاشة العرض (Viewfinder)
-                // هنا يمكنك وضع الكاميرا الحقيقية لاحقاً
-                Rectangle()
-                    .fill(Color.white)
-                    .ignoresSafeArea(edges: .horizontal)
-                
-                // 3. منطقة التحكم السفلية (Bottom Controls)
-                bottomControls
-            }
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+
+class MainActivity : ComponentActivity() {
+
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            // الصلاحية ممنوحة، قم بتشغيل الكاميرا
+        } else {
+            Toast.makeText(this, "صلاحية الكاميرا مطلوبة", Toast.LENGTH_SHORT).show()
         }
-        // إخفاء شريط الحالة العلوي للآيفون للحصول على مظهر كامل
-        .statusBar(hidden: true)
     }
-    
-    // MARK: - 1. Top Bar
-    private var topBar: some View {
-        HStack {
-            // زر الفلاش
-            Button(action: { isFlashOn.toggle() }) {
-                Image(systemName: isFlashOn ? "bolt.fill" : "bolt.slash.fill")
-                    .foregroundColor(isFlashOn ? .yellow : .white)
-                    .font(.system(size: 20))
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            val context = LocalContext.current
+            // التحقق من الصلاحية عند بدء التشغيل
+            LaunchedEffect(Unit) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
             }
-            
-            Spacer()
-            
-            // زر السهم لأعلى
-            Button(action: {}) {
-                Image(systemName: "chevron.up")
-                    .foregroundColor(.white)
-                    .font(.system(size: 16, weight: .bold))
-                    .padding(8)
-                    .background(Color.black.opacity(0.3))
-                    .clipShape(Circle())
-            }
-            
-            Spacer()
-            
-            // زر اللايف فوتو
-            Button(action: {}) {
-                Image(systemName: "livephoto")
-                    .foregroundColor(.white)
-                    .font(.system(size: 20))
-            }
+            // هنا سنستدعي واجهة الكاميرا (الجزء الثالث)
+            CameraScreen()
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .background(Color.gray.opacity(0.4)) // خلفية رمادية شفافة
     }
-    
-    // MARK: - 2. Bottom Controls
-    private var bottomControls: some View {
-        VStack(spacing: 20) {
+}// CameraController.kt
+package com.example.cameraapp
+
+import android.content.Context
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+@Composable
+fun CameraPreview(
+    previewView: PreviewView,
+    imageCapture: ImageCapture
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(Unit) {
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        cameraProviderFuture.addListener({
+            val cameraProvider = cameraProviderFuture.get()
             
-            // صف الفلاتر والزوم
-            HStack {
-                // زر الفلتر (أصفر)
-                Button(action: {}) {
-                    Image(systemName: "camera.filters")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.black)
-                        .padding(10)
-                        .background(Color.yellow)
-                        .clipShape(Circle())
-                }
-                
-                Spacer()
-                
-                // شريط الزوم (0.5x, 1x, 2, 3)
-                HStack(spacing: 0) {
-                    ForEach(zooms, id: \.self) { zoom in
-                        Button(action: { selectedZoom = zoom }) {
-                            Text(zoom)
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(selectedZoom == zoom ? .black : .white)
-                                .frame(width: 45, height: 35)
-                                .background(selectedZoom == zoom ? Color.yellow : Color.clear)
-                                .clipShape(Circle())
-                        }
-                    }
-                }
-                .padding(.horizontal, 5)
-                .background(Color.gray.opacity(0.5))
-                .clipShape(Capsule())
-                
-                Spacer()
-                
-                // مساحة فارغة لموازنة التصميم
-                Color.clear.frame(width: 40)
-            }
-            .padding(.horizontal, 20)
-            
-            // صف اختيار الوضع (Modes)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 25) {
-                    ForEach(modes, id: \.self) { mode in
-                        Button(action: { selectedMode = mode }) {
-                            Text(mode)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(selectedMode == mode ? .yellow : .white.opacity(0.6))
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-                .frame(maxWidth: .infinity, alignment: .center)
+            // إعداد المعاينة
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
             }
             
-            // صف التصوير (زر الغالق وقلب الكاميرا)
-            HStack {
-                // مساحة فارغة لموازنة التصميم
-                Color.clear.frame(width: 50)
-                
-                Spacer()
-                
-                // زر الغالق (Shutter Button)
-                Button(action: {
-                    // كود التقاط الصورة هنا
-                }) {
-                    ZStack {
-                        Circle()
-                            .stroke(Color.white, lineWidth: 4)
-                            .frame(width: 70, height: 70)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 58, height: 58)
-                    }
-                }
-                
-                Spacer()
-                
-                // زر تدوير الكاميرا
-                Button(action: {
-                    // كود قلب الكاميرا هنا
-                }) {
-                    Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundColor(.white)
-                        .padding(15)
-                        .background(Color.black.opacity(0.5))
-                        .clipShape(Circle())
-                }
-                .frame(width: 50) // لموازنة الحجم
+            // اختيار الكاميرا الخلفية
+            val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+
+            try {
+                // ربط الكاميرا بدورة حياة التطبيق
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(
+                    lifecycleOwner, cameraSelector, preview, imageCapture
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 30) // مسافة لشريط الآيفون السفلي
-        }
-        .padding(.top, 20)
-        .background(Color.gray.opacity(0.4)) // خلفية رمادية شفافة
+        }, ContextCompat.getMainExecutor(context))
     }
 }
 
-// MARK: - Preview
-struct CameraView_Previews: PreviewProvider {
-    static var previews: some View {
-        CameraView()
+// دالة التقاط الصورة
+fun capturePhoto(context: Context, imageCapture: ImageCapture) {
+    val name = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS", Locale.US)
+        .format(System.currentTimeMillis())
+    val file = File(context.externalMediaDirs.firstOrNull(), "$name.jpg")
+    
+    val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
+    
+    imageCapture.takePicture(
+        outputOptions,
+        ContextCompat.getMainExecutor(context),
+        object : ImageCapture.OnImageSavedCallback {
+            override fun onError(exc: ImageCaptureException) {
+                // يمكنك إضافة إشعار خطأ هنا
+            }
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                // تم حفظ الصورة بنجاح
+            }
+        }
+    )
+}// CameraScreen.kt
+package com.example.cameraapp
+
+import androidx.camera.core.ImageCapture
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+
+@Composable
+fun CameraScreen() {
+    val context = LocalContext.current
+    val previewView = remember { PreviewView(context) }
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        
+        // 1. معاينة الكاميرا (الخلفية)
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier.fillMaxSize()
+        )
+        
+        // تشغيل منطق الكاميرا (من الجزء الثاني)
+        CameraPreview(previewView, imageCapture)
+
+        // 2. الطبقة العلوية (أزرار الفلاش والوضع)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .align(Alignment.TopCenter),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.FlashOn, contentDescription = "Flash", tint = Color.Yellow)
+            Text("PHOTO", color = Color.Yellow, fontSize = 12.sp)
+            Icon(Icons.Default.CameraAlt, contentDescription = "Live", tint = Color.White)
+        }
+
+        // 3. الطبقة السفلية (التحكم)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.5f))
+                .padding(vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // شريط الزوم
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(bottom = 16.dp)
+            ) {
+                listOf(".5", "1x", "2", "3").forEach { zoom ->
+                    Text(
+                        text = zoom,
+                        color = if (zoom == "1x") Color.Black else Color.White,
+                        modifier = Modifier
+                            .background(
+                                if (zoom == "1x") Color.Yellow else Color.Transparent,
+                                CircleShape
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // أزرار الأوضاع
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.padding(bottom = 20.dp)
+            ) {
+                listOf("CINEMATIC", "VIDEO", "PHOTO", "PORTRAIT", "PANO").forEach { mode ->
+                    Text(
+                        text = mode,
+                        color = if (mode == "PHOTO") Color.Yellow else Color.White.copy(alpha = 0.6f),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            // زر الغالق وزر تبديل الكاميرا
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.size(50.dp))
+                
+                // زر الغالق (Shutter)
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .border(4.dp, Color.White, CircleShape)
+                        .padding(8.dp)
+                        .background(Color.White, CircleShape)
+                        .clickable {
+                            // تنفيذ التقاط الصورة (من الجزء الثاني)
+                            capturePhoto(context, imageCapture)
+                        }
+                )
+                
+                Icon(
+                    Icons.Default.Sync,
+                    contentDescription = "Switch Camera",
+                    tint = Color.White,
+                    modifier = Modifier.size(50.dp)
+                )
+            }
+        }
     }
 }
