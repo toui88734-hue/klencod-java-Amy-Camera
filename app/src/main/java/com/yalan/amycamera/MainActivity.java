@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -11,6 +12,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.DashPathEffect;
 import android.graphics.ImageFormat;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -57,12 +59,21 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final int CAMERA_REQ_CODE = 2026;
+    private static final String ORANGE = "#FF7A00";
+    private static final String DARK_BG = "#050507";
+    private static final String CARD_BG = "#141418";
 
     private FrameLayout rootLayout;
     private TextureView textureView;
+    private GuideOverlayView guideOverlay;
     private TextView statusBadge;
+    private Button gridToggleButton;
+    private Button evButton;
+    private Button filtersToggleButton;
     private Button shutterButton;
     private Button switchCameraButton;
+    private TextView lastThumbView;
+    private Uri lastSavedUri;
 
     private CameraManager cameraManager;
     private String[] cameraIdsList = new String[0];
@@ -79,20 +90,29 @@ public class MainActivity extends Activity {
     private boolean isCapturing = false;
 
     private float currentZoom = 1.0f;
-    private float minZoom = 0.5f;
+    private float minZoom = 0.6f;
     private float maxZoom = 120.0f;
     private TextView zoomBadge;
     private LinearLayout quickZoomBar;
     private SeekBar digitalZoomSeekBar;
 
-    private String selectedFilter = "NORMAL";
-    private LinearLayout filterBar;
-
-    private GradientDrawable makePillBg(String hexColor, float radiusPx) {
+    private int evIndex = 0;
+    private final int[] evSteps = {0, 1, 2, -1, -2};
+    private boolean showGrid = true;
+    private boolean showFiltersDrawer = false;
+    private String currentMode = "PHOTO";
+    private String selectedFilter = "ORIGINAL";
+    private LinearLayout filterDrawerContainer;
+    private LinearLayout filterCardsRow;
+    private LinearLayout modeBar;
+        private GradientDrawable makePillBg(String fillHex, String strokeHex, int strokeWidthPx, float radiusPx) {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(radiusPx);
-        bg.setColor(Color.parseColor(hexColor));
+        bg.setColor(Color.parseColor(fillHex));
+        if (strokeHex != null && strokeWidthPx > 0) {
+            bg.setStroke(strokeWidthPx, Color.parseColor(strokeHex));
+        }
         return bg;
     }
 
@@ -101,7 +121,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.parseColor("#080A0D"));
+        rootLayout.setBackgroundColor(Color.parseColor(DARK_BG));
         rootLayout.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
 
         textureView = new TextureView(this);
@@ -110,83 +130,128 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
+        guideOverlay = new GuideOverlayView(this);
+        guideOverlay.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         statusBadge = new TextView(this);
-        statusBadge.setText("Ready");
+        statusBadge.setText("Cam #0");
         statusBadge.setTextColor(Color.WHITE);
-        statusBadge.setTextSize(12f);
-        statusBadge.setBackground(makePillBg("#AA0E131A", 28f));
-        statusBadge.setPadding(24, 12, 24, 12);
+        statusBadge.setTextSize(11f);
+        statusBadge.setBackground(makePillBg("#B3121216", null, 0, 28f));
+        statusBadge.setPadding(22, 10, 22, 10);
 
         FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         badgeParams.gravity = Gravity.TOP | Gravity.START;
-        badgeParams.topMargin = 64;
-        badgeParams.leftMargin = 24;
+        badgeParams.topMargin = 56;
+        badgeParams.leftMargin = 20;
 
-        switchCameraButton = new Button(this);
-        switchCameraButton.setText("Flip");
-        switchCameraButton.setTextColor(Color.WHITE);
-        switchCameraButton.setTextSize(12f);
-        switchCameraButton.setAllCaps(false);
-        switchCameraButton.setBackground(makePillBg("#BB1C222B", 28f));
-        switchCameraButton.setPadding(26, 10, 26, 10);
+        LinearLayout topRightBar = new LinearLayout(this);
+        topRightBar.setOrientation(LinearLayout.HORIZONTAL);
+        topRightBar.setGravity(Gravity.CENTER_VERTICAL);
+        topRightBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        topRightBar.setBackground(makePillBg("#CC121216", "#26FFFFFF", 2, 32f));
+        topRightBar.setPadding(14, 6, 14, 6);
 
-        FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams topRightParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        switchParams.gravity = Gravity.TOP | Gravity.END;
-        switchParams.topMargin = 60;
-        switchParams.rightMargin = 24;
-        switchCameraButton.setOnClickListener(v -> switchCamera());
+        topRightParams.gravity = Gravity.TOP | Gravity.END;
+        topRightParams.topMargin = 54;
+        topRightParams.rightMargin = 20;
+
+        evButton = new Button(this);
+        evButton.setText("EV 0.0");
+        evButton.setTextColor(Color.WHITE);
+        evButton.setTextSize(11f);
+        evButton.setAllCaps(false);
+        evButton.setMinWidth(0);
+        evButton.setMinimumWidth(0);
+        evButton.setBackgroundColor(Color.TRANSPARENT);
+        evButton.setPadding(12, 4, 12, 4);
+        evButton.setOnClickListener(v -> cycleExposure());
+
+        gridToggleButton = new Button(this);
+        gridToggleButton.setText("Grid");
+        gridToggleButton.setTextColor(Color.parseColor(ORANGE));
+        gridToggleButton.setTextSize(11f);
+        gridToggleButton.setAllCaps(false);
+        gridToggleButton.setMinWidth(0);
+        gridToggleButton.setMinimumWidth(0);
+        gridToggleButton.setBackgroundColor(Color.TRANSPARENT);
+        gridToggleButton.setPadding(12, 4, 12, 4);
+        gridToggleButton.setOnClickListener(v -> {
+            showGrid = !showGrid;
+            gridToggleButton.setTextColor(Color.parseColor(showGrid ? ORANGE : "#9EA3AE"));
+            guideOverlay.invalidate();
+        });
+
+        filtersToggleButton = new Button(this);
+        filtersToggleButton.setText("فلاتر");
+        filtersToggleButton.setTextColor(Color.WHITE);
+        filtersToggleButton.setTextSize(11f);
+        filtersToggleButton.setAllCaps(false);
+        filtersToggleButton.setMinWidth(0);
+        filtersToggleButton.setMinimumWidth(0);
+        filtersToggleButton.setBackgroundColor(Color.TRANSPARENT);
+        filtersToggleButton.setPadding(12, 4, 12, 4);
+        filtersToggleButton.setOnClickListener(v -> toggleFiltersDrawer());
+
+        topRightBar.addView(evButton);
+        topRightBar.addView(gridToggleButton);
+        topRightBar.addView(filtersToggleButton);
 
         zoomBadge = new TextView(this);
         zoomBadge.setText("1.0x");
-        zoomBadge.setTextColor(Color.parseColor("#FFD60A"));
-        zoomBadge.setTextSize(13f);
-        zoomBadge.setBackground(makePillBg("#CC0E131A", 24f));
-        zoomBadge.setPadding(24, 8, 24, 8);
+        zoomBadge.setTextColor(Color.parseColor(ORANGE));
+        zoomBadge.setTextSize(12f);
+        zoomBadge.setBackground(makePillBg("#CC121216", null, 0, 22f));
+        zoomBadge.setPadding(20, 6, 20, 6);
 
         FrameLayout.LayoutParams zoomBadgeParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         zoomBadgeParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        zoomBadgeParams.bottomMargin = 435;
+        zoomBadgeParams.bottomMargin = 455;
 
         quickZoomBar = new LinearLayout(this);
         quickZoomBar.setOrientation(LinearLayout.HORIZONTAL);
         quickZoomBar.setGravity(Gravity.CENTER);
         quickZoomBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        quickZoomBar.setBackground(makePillBg("#990E131A", 32f));
-        quickZoomBar.setPadding(10, 8, 10, 8);
+        quickZoomBar.setBackground(makePillBg("#B3121216", null, 0, 30f));
+        quickZoomBar.setPadding(10, 6, 10, 6);
 
         FrameLayout.LayoutParams quickZoomParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         quickZoomParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        quickZoomParams.bottomMargin = 365;
+        quickZoomParams.bottomMargin = 390;
 
-        float[] opticalZooms = {0.5f, 1.0f, 3.0f, 6.0f, 10.0f};
+        float[] opticalZooms = {0.6f, 1.0f, 2.0f, 3.0f, 6.0f};
         for (float z : opticalZooms) {
             Button zBtn = new Button(this);
             String label = (z == (int) z) ? ((int) z) + "x" : z + "x";
             zBtn.setText(label);
-            zBtn.setTextColor(Color.WHITE);
+            zBtn.setTextColor(z == 1.0f ? Color.parseColor(ORANGE) : Color.WHITE);
             zBtn.setTextSize(11f);
             zBtn.setAllCaps(false);
             zBtn.setMinWidth(0);
             zBtn.setMinimumWidth(0);
-            zBtn.setBackground(makePillBg("#66232A34", 22f));
-            zBtn.setPadding(18, 6, 18, 6);
+            zBtn.setBackground(makePillBg("#801D1E24", null, 0, 20f));
+            zBtn.setPadding(16, 6, 16, 6);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
             );
-            lp.setMargins(6, 0, 6, 0);
+            lp.setMargins(5, 0, 5, 0);
             zBtn.setLayoutParams(lp);
             zBtn.setOnClickListener(v -> applyZoom(z));
             quickZoomBar.addView(zBtn);
@@ -201,7 +266,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
         seekParams.gravity = Gravity.BOTTOM;
-        seekParams.bottomMargin = 310;
+        seekParams.bottomMargin = 338;
         seekParams.leftMargin = 48;
         seekParams.rightMargin = 48;
 
@@ -221,147 +286,285 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar seekBar) {
             }
         });
+                filterDrawerContainer = new LinearLayout(this);
+        filterDrawerContainer.setOrientation(LinearLayout.VERTICAL);
+        filterDrawerContainer.setGravity(Gravity.CENTER_HORIZONTAL);
+        filterDrawerContainer.setBackground(makePillBg("#E6101014", "#26FFFFFF", 2, 36f));
+        filterDrawerContainer.setPadding(16, 14, 16, 16);
+        filterDrawerContainer.setVisibility(View.GONE);
 
-        filterBar = new LinearLayout(this);
-        filterBar.setOrientation(LinearLayout.HORIZONTAL);
-        filterBar.setGravity(Gravity.CENTER);
-        filterBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        filterBar.setBackground(makePillBg("#990E131A", 28f));
-        filterBar.setPadding(10, 6, 10, 6);
-
-        FrameLayout.LayoutParams filterBarParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+        FrameLayout.LayoutParams drawerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        filterBarParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        filterBarParams.bottomMargin = 245;
+        drawerParams.gravity = Gravity.BOTTOM;
+        drawerParams.bottomMargin = 165;
+        drawerParams.leftMargin = 16;
+        drawerParams.rightMargin = 16;
 
-        String[][] filters = {
-                {"NORMAL", "Raw"},
-                {"BW", "B&W"},
-                {"WARM", "Warm"},
-                {"CONTRAST", "Pop"}
+        TextView drawerTitle = new TextView(this);
+        drawerTitle.setText("فلاتر");
+        drawerTitle.setTextColor(Color.WHITE);
+        drawerTitle.setTextSize(12f);
+        drawerTitle.setGravity(Gravity.CENTER);
+        drawerTitle.setPadding(0, 0, 0, 10);
+
+        filterCardsRow = new LinearLayout(this);
+        filterCardsRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterCardsRow.setGravity(Gravity.CENTER);
+        filterCardsRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+
+        String[][] filterItems = {
+                {"ORIGINAL", "الأصلي", "#18191E"},
+                {"SPRING_BLOOM", "زهرة الربيع", "#1D2430"},
+                {"NEON_800T", "نيون", "#1A1216"},
+                {"WARM_FILM", "دافئ", "#261C14"},
+                {"BW_MONO", "أبيض وأسود", "#1B1B1F"}
         };
-        for (String[] f : filters) {
-            String key = f[0];
-            String title = f[1];
-            Button fBtn = new Button(this);
-            fBtn.setText(title);
-            fBtn.setTextColor(key.equals(selectedFilter) ? Color.parseColor("#FFD60A") : Color.WHITE);
-            fBtn.setTextSize(11f);
-            fBtn.setAllCaps(false);
-            fBtn.setMinWidth(0);
-            fBtn.setMinimumWidth(0);
-            fBtn.setBackground(makePillBg("#66232A34", 20f));
-            fBtn.setPadding(16, 6, 16, 6);
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+
+        for (String[] item : filterItems) {
+            String key = item[0];
+            String label = item[1];
+            String swatchHex = item[2];
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
             );
-            flp.setMargins(6, 0, 6, 0);
-            fBtn.setLayoutParams(flp);
-            fBtn.setOnClickListener(v -> {
-                selectedFilter = key;
-                updateFilterButtonsUi();
-                statusBadge.setText("Filter: " + title);
-            });
-            filterBar.addView(fBtn);
+            cardLp.setMargins(8, 0, 8, 0);
+            card.setLayoutParams(cardLp);
+
+            TextView box = new TextView(this);
+            box.setText(key.equals("SPRING_BLOOM") ? "Portra" : (key.equals("NEON_800T") ? "800T" : ""));
+            box.setTextColor(Color.parseColor("#FFB703"));
+            box.setTextSize(9f);
+            box.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            box.setPadding(6, 6, 6, 8);
+            int boxSize = 110;
+            box.setLayoutParams(new LinearLayout.LayoutParams(boxSize, boxSize));
+            boolean isActive = key.equals(selectedFilter);
+            box.setBackground(makePillBg(swatchHex, isActive ? ORANGE : "#33FFFFFF", isActive ? 4 : 2, 24f));
+
+            TextView title = new TextView(this);
+            title.setText(label);
+            title.setTextColor(isActive ? Color.parseColor(ORANGE) : Color.WHITE);
+            title.setTextSize(10f);
+            title.setPadding(0, 6, 0, 0);
+
+            card.addView(box);
+            card.addView(title);
+            card.setOnClickListener(v -> selectFilter(key, label));
+            filterCardsRow.addView(card);
         }
+
+        filterDrawerContainer.addView(drawerTitle);
+        filterDrawerContainer.addView(filterCardsRow);
 
         shutterButton = new Button(this);
         shutterButton.setText("");
         shutterButton.setAllCaps(false);
 
-        GradientDrawable circleBg = new GradientDrawable();
-        circleBg.setShape(GradientDrawable.OVAL);
-        circleBg.setColor(Color.WHITE);
-        circleBg.setStroke(10, Color.parseColor("#88FFFFFF"));
-        shutterButton.setBackground(circleBg);
+        GradientDrawable shutterBg = new GradientDrawable();
+        shutterBg.setShape(GradientDrawable.OVAL);
+        shutterBg.setColor(Color.parseColor(ORANGE));
+        shutterBg.setStroke(8, Color.parseColor("#55FF7A00"));
+        shutterButton.setBackground(shutterBg);
 
-        int btnSize = 185;
-        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(btnSize, btnSize);
+        int shutterSize = 165;
+        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(shutterSize, shutterSize);
         shutterParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        shutterParams.bottomMargin = 45;
+        shutterParams.bottomMargin = 140;
         shutterButton.setOnClickListener(v -> takePicture());
 
+        switchCameraButton = new Button(this);
+        switchCameraButton.setText("↻");
+        switchCameraButton.setTextColor(Color.WHITE);
+        switchCameraButton.setTextSize(18f);
+        switchCameraButton.setAllCaps(false);
+        switchCameraButton.setBackground(makePillBg("#B31A1B20", null, 0, 60f));
+
+        int sideBtnSize = 105;
+        FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(sideBtnSize, sideBtnSize);
+        switchParams.gravity = Gravity.BOTTOM | Gravity.START;
+        switchParams.bottomMargin = 170;
+        switchParams.leftMargin = 64;
+        switchCameraButton.setOnClickListener(v -> switchCamera());
+
+        lastThumbView = new TextView(this);
+        lastThumbView.setText("IMG");
+        lastThumbView.setTextColor(Color.WHITE);
+        lastThumbView.setTextSize(10f);
+        lastThumbView.setGravity(Gravity.CENTER);
+        lastThumbView.setBackground(makePillBg("#CC1A1B20", "#44FFFFFF", 2, 22f));
+
+        FrameLayout.LayoutParams thumbParams = new FrameLayout.LayoutParams(sideBtnSize, sideBtnSize);
+        thumbParams.gravity = Gravity.BOTTOM | Gravity.END;
+        thumbParams.bottomMargin = 170;
+        thumbParams.rightMargin = 64;
+        lastThumbView.setOnClickListener(v -> openLastPhotoOrGallery());
+
+        modeBar = new LinearLayout(this);
+        modeBar.setOrientation(LinearLayout.HORIZONTAL);
+        modeBar.setGravity(Gravity.CENTER);
+        modeBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        modeBar.setBackgroundColor(Color.parseColor("#CC08090C"));
+        modeBar.setPadding(12, 14, 12, 24);
+
+        FrameLayout.LayoutParams modeBarParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        modeBarParams.gravity = Gravity.BOTTOM;
+
+        String[][] modes = {
+                {"PRO", "الوضع"},
+                {"VIDEO", "الفيديو"},
+                {"PHOTO", "صورة"},
+                {"PORTRAIT", "صورة شخصية"}
+        };
+        for (String[] m : modes) {
+            String mKey = m[0];
+            String mLabel = m[1];
+            Button mBtn = new Button(this);
+            mBtn.setText(mLabel);
+            boolean active = mKey.equals(currentMode);
+            mBtn.setTextColor(active ? Color.parseColor(ORANGE) : Color.WHITE);
+            mBtn.setTextSize(12f);
+            mBtn.setAllCaps(false);
+            mBtn.setMinWidth(0);
+            mBtn.setMinimumWidth(0);
+            mBtn.setBackground(active ? makePillBg("#33FF7A00", null, 0, 26f) : null);
+            if (!active) {
+                mBtn.setBackgroundColor(Color.TRANSPARENT);
+            }
+            mBtn.setPadding(18, 6, 18, 6);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            mlp.setMargins(6, 0, 6, 0);
+            mBtn.setLayoutParams(mlp);
+            mBtn.setOnClickListener(v -> selectMode(mKey, mLabel));
+            modeBar.addView(mBtn);
+        }
+
         rootLayout.addView(textureView);
+        rootLayout.addView(guideOverlay);
         rootLayout.addView(statusBadge, badgeParams);
-        rootLayout.addView(switchCameraButton, switchParams);
+        rootLayout.addView(topRightBar, topRightParams);
         rootLayout.addView(zoomBadge, zoomBadgeParams);
         rootLayout.addView(quickZoomBar, quickZoomParams);
         rootLayout.addView(digitalZoomSeekBar, seekParams);
-        rootLayout.addView(filterBar, filterBarParams);
+        rootLayout.addView(filterDrawerContainer, drawerParams);
         rootLayout.addView(shutterButton, shutterParams);
+        rootLayout.addView(switchCameraButton, switchParams);
+        rootLayout.addView(lastThumbView, thumbParams);
+        rootLayout.addView(modeBar, modeBarParams);
 
         setContentView(rootLayout);
 
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
         checkPermissionAndStart();
-    }    private void updateFilterButtonsUi() {
-        if (filterBar == null) {
-            return;
+    }
+        private void toggleFiltersDrawer() {
+        showFiltersDrawer = !showFiltersDrawer;
+        if (filterDrawerContainer != null) {
+            filterDrawerContainer.setVisibility(showFiltersDrawer ? View.VISIBLE : View.GONE);
         }
-        String[] keys = {"NORMAL", "BW", "WARM", "CONTRAST"};
-        for (int i = 0; i < filterBar.getChildCount() && i < keys.length; i++) {
-            View child = filterBar.getChildAt(i);
-            if (child instanceof Button) {
-                Button btn = (Button) child;
-                boolean active = keys[i].equals(selectedFilter);
-                btn.setTextColor(active ? Color.parseColor("#FFD60A") : Color.WHITE);
+        if (filtersToggleButton != null) {
+            filtersToggleButton.setTextColor(Color.parseColor(showFiltersDrawer ? ORANGE : "#FFFFFF"));
+        }
+    }
+
+    private void selectFilter(String key, String label) {
+        selectedFilter = key;
+        String[] keys = {"ORIGINAL", "SPRING_BLOOM", "NEON_800T", "WARM_FILM", "BW_MONO"};
+        String[] swatches = {"#18191E", "#1D2430", "#1A1216", "#261C14", "#1B1B1F"};
+        if (filterCardsRow != null) {
+            for (int i = 0; i < filterCardsRow.getChildCount() && i < keys.length; i++) {
+                View child = filterCardsRow.getChildAt(i);
+                if (child instanceof LinearLayout) {
+                    LinearLayout card = (LinearLayout) child;
+                    boolean active = keys[i].equals(selectedFilter);
+                    if (card.getChildCount() >= 2) {
+                        View box = card.getChildAt(0);
+                        View title = card.getChildAt(1);
+                        box.setBackground(makePillBg(
+                                swatches[i],
+                                active ? ORANGE : "#33FFFFFF",
+                                active ? 4 : 2,
+                                24f
+                        ));
+                        if (title instanceof TextView) {
+                            ((TextView) title).setTextColor(Color.parseColor(active ? ORANGE : "#FFFFFF"));
+                        }
+                    }
+                }
             }
         }
+        statusBadge.setText("فلتر: " + label);
     }
 
-    private byte[] processImageFilter(byte[] jpegBytes) {
-        if ("NORMAL".equals(selectedFilter)) {
-            return jpegBytes;
+    private void selectMode(String modeKey, String modeLabel) {
+        currentMode = modeKey;
+        String[] modeKeys = {"PRO", "VIDEO", "PHOTO", "PORTRAIT"};
+        if (modeBar != null) {
+            for (int i = 0; i < modeBar.getChildCount() && i < modeKeys.length; i++) {
+                View v = modeBar.getChildAt(i);
+                if (v instanceof Button) {
+                    Button b = (Button) v;
+                    boolean active = modeKeys[i].equals(currentMode);
+                    b.setTextColor(Color.parseColor(active ? ORANGE : "#FFFFFF"));
+                    if (active) {
+                        b.setBackground(makePillBg("#33FF7A00", null, 0, 26f));
+                    } else {
+                        b.setBackgroundColor(Color.TRANSPARENT);
+                    }
+                }
+            }
         }
-        Bitmap src = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
-        if (src == null) {
-            return jpegBytes;
-        }
-        Bitmap out = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(out);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ColorMatrix cm = new ColorMatrix();
-
-        if ("BW".equals(selectedFilter)) {
-            cm.setSaturation(0f);
-        } else if ("WARM".equals(selectedFilter)) {
-            cm.set(new float[]{
-                    1.15f, 0f, 0f, 0f, 12f,
-                    0f, 1.03f, 0f, 0f, 4f,
-                    0f, 0f, 0.88f, 0f, -8f,
-                    0f, 0f, 0f, 1f, 0f
-            });
-        } else if ("CONTRAST".equals(selectedFilter)) {
-            float contrast = 1.25f;
-            float translate = (-0.5f * contrast + 0.5f) * 255f;
-            cm.set(new float[]{
-                    contrast, 0f, 0f, 0f, translate,
-                    0f, contrast, 0f, 0f, translate,
-                    0f, 0f, contrast, 0f, translate,
-                    0f, 0f, 0f, 1f, 0f
-            });
-        }
-
-        paint.setColorFilter(new ColorMatrixColorFilter(cm));
-        canvas.drawBitmap(src, 0f, 0f, paint);
-
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        out.compress(Bitmap.CompressFormat.JPEG, 95, baos);
-        src.recycle();
-        out.recycle();
-        return baos.toByteArray();
+        statusBadge.setText(modeLabel);
     }
 
-    private void applyZoom(float zoomValue) {
+    private void cycleExposure() {
+        evIndex = (evIndex + 1) % evSteps.length;
+        int step = evSteps[evIndex];
+        float evVal = step * 0.5f;
+        if (evButton != null) {
+            String sign = evVal > 0 ? "+" : "";
+            evButton.setText(String.format(Locale.US, "EV %s%.1f", sign, evVal));
+            evButton.setTextColor(Color.parseColor(step == 0 ? "#FFFFFF" : ORANGE));
+        }
+
+        if (cameraDevice == null || captureSession == null || previewRequestBuilder == null || cameraId == null) {
+            return;
+        }
+        try {
+            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(cameraId);
+            android.util.Range<Integer> range = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            if (range != null) {
+                int clamped = Math.max(range.getLower(), Math.min(range
+                    private void applyZoom(float zoomValue) {
         currentZoom = Math.max(minZoom, Math.min(maxZoom, zoomValue));
         String text = (currentZoom == (int) currentZoom)
                 ? ((int) currentZoom) + "x"
                 : String.format(Locale.US, "%.1fx", currentZoom);
         if (zoomBadge != null) {
             zoomBadge.setText(text);
+        }
+
+        if (quickZoomBar != null) {
+            float[] opticalZooms = {0.6f, 1.0f, 2.0f, 3.0f, 6.0f};
+            for (int i = 0; i < quickZoomBar.getChildCount() && i < opticalZooms.length; i++) {
+                View child = quickZoomBar.getChildAt(i);
+                if (child instanceof Button) {
+                    boolean active = Math.abs(opticalZooms[i] - currentZoom) < 0.05f;
+                    ((Button) child).setTextColor(Color.parseColor(active ? ORANGE : "#FFFFFF"));
+                }
+            }
         }
 
         if (cameraDevice == null || captureSession == null || previewRequestBuilder == null || cameraId == null) {
@@ -424,7 +627,7 @@ public class MainActivity extends Activity {
 
     private void switchCamera() {
         if (cameraIdsList == null || cameraIdsList.length <= 1) {
-            statusBadge.setText("No extra camera");
+            statusBadge.setText("No extra cam");
             return;
         }
         closeCamera();
@@ -436,7 +639,7 @@ public class MainActivity extends Activity {
         try {
             cameraIdsList = cameraManager.getCameraIdList();
             if (cameraIdsList.length == 0) {
-                statusBadge.setText("No camera found");
+                statusBadge.setText("No camera");
                 return;
             }
 
@@ -471,7 +674,7 @@ public class MainActivity extends Activity {
 
             cameraManager.openCamera(cameraId, stateCallback, backgroundHandler);
         } catch (CameraAccessException e) {
-            statusBadge.setText("Camera access error");
+            statusBadge.setText("Camera error");
         }
     }
 
@@ -535,14 +738,14 @@ public class MainActivity extends Activity {
         public void onDisconnected(CameraDevice camera) {
             camera.close();
             cameraDevice = null;
-            runOnUiThread(() -> statusBadge.setText("Camera disconnected"));
+            runOnUiThread(() -> statusBadge.setText("Disconnected"));
         }
 
         @Override
         public void onError(CameraDevice camera, int error) {
             camera.close();
             cameraDevice = null;
-            runOnUiThread(() -> statusBadge.setText("Camera error: " + error));
+            runOnUiThread(() -> statusBadge.setText("Error " + error));
         }
     };
 
@@ -676,9 +879,13 @@ public class MainActivity extends Activity {
             boolean saved = saveJpegToGallery(processedBytes);
             runOnUiThread(() -> {
                 if (saved) {
-                    statusBadge.setText("Saved (" + selectedFilter + ")");
+                    statusBadge.setText("تم الحفظ");
+                    if (lastThumbView != null) {
+                        lastThumbView.setText("✓");
+                        lastThumbView.setTextColor(Color.parseColor(ORANGE));
+                    }
                 } else {
-                    statusBadge.setText("Save failed");
+                    statusBadge.setText("تعذر الحفظ");
                 }
             });
         } finally {
@@ -717,6 +924,7 @@ public class MainActivity extends Activity {
                 values.put(MediaStore.Images.Media.IS_PENDING, 0);
                 getContentResolver().update(uri, values, null, null);
             }
+            lastSavedUri = uri;
             return true;
         } catch (IOException e) {
             return false;
@@ -780,10 +988,8 @@ public class MainActivity extends Activity {
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 checkPermissionAndStart();
             } else {
-                statusBadge.setText("Camera permission required");
+                statusBadge.setText("إذن الكاميرا مطلوب");
             }
         }
     }
 }
-
-    
