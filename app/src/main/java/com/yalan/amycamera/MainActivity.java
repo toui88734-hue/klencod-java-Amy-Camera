@@ -3,20 +3,14 @@ package com.yalan.amycamera;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
-import android.graphics.DashPathEffect;
-import android.graphics.ImageFormat;
-import android.graphics.Paint;
+import android.graphics.Matrix;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -25,7 +19,6 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.TotalCaptureResult;
-import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
@@ -35,694 +28,337 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.MediaStore;
+import android.util.Range;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
+import java.io.File;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final int CAMERA_REQ_CODE = 2026;
-    private static final String ORANGE = "#FF7A00";
-    private static final String DARK_BG = "#050507";
-    private static final String CARD_BG = "#141418";
-
-    private FrameLayout rootLayout;
-    private TextureView textureView;
-    private GuideOverlayView guideOverlay;
-    private TextView statusBadge;
-    private Button gridToggleButton;
-    private Button evButton;
-    private Button filtersToggleButton;
-    private Button shutterButton;
-    private Button switchCameraButton;
-    private TextView lastThumbView;
-    private Uri lastSavedUri;
+    private static final int CAMERA_REQ_CODE = 101;
+    private static final int WHITE = Color.WHITE;
+    private static final int BLACK = Color.BLACK;
+    private static final int ORANGE = Color.rgb(255, 145, 45);
+    private static final int PANEL = 0xD916171B;
 
     private CameraManager cameraManager;
-    private String[] cameraIdsList = new String[0];
-    private int currentCameraIndex = 0;
-    private String cameraId;
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
     private CaptureRequest.Builder previewRequestBuilder;
     private ImageReader imageReader;
-    private Size previewSize;
-
     private HandlerThread backgroundThread;
     private Handler backgroundHandler;
-    private boolean isCapturing = false;
+    private TextureView textureView;
+    private Surface previewSurface;
 
-    private float currentZoom = 1.0f;
-    private float minZoom = 0.6f;
-    private float maxZoom = 120.0f;
+    private FrameLayout root;
+    private TextView statusBadge;
     private TextView zoomBadge;
+    private TextView flashButton;
+    private TextView lastThumbView;
     private LinearLayout quickZoomBar;
-    private SeekBar digitalZoomSeekBar;
 
-    private int evIndex = 0;
-    private final int[] evSteps = {0, 1, 2, -1, -2};
-    private boolean showGrid = true;
-    private boolean showFiltersDrawer = false;
-    private String currentMode = "PHOTO";
-    private String selectedFilter = "ORIGINAL";
-    private LinearLayout filterDrawerContainer;
-    private LinearLayout filterCardsRow;
-    private LinearLayout modeBar;
-        private GradientDrawable makePillBg(String fillHex, String strokeHex, int strokeWidthPx, float radiusPx) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(radiusPx);
-        bg.setColor(Color.parseColor(fillHex));
-        if (strokeHex != null && strokeWidthPx > 0) {
-            bg.setStroke(strokeWidthPx, Color.parseColor(strokeHex));
-        }
-        return bg;
-    }
+    private String cameraId;
+    private Size previewSize;
+    private Rect sensorRect;
+    private Range<Float> zoomRatioRange;
+    private Uri lastSavedUri;
+
+    private int currentFacing = CameraCharacteristics.LENS_FACING_BACK;
+    private int sensorOrientation = 90;
+    private float currentZoom = 1.0f;
+    private float minZoom = 1.0f;
+    private float maxZoom = 8.0f;
+    private float pinchStartDistance = 0f;
+    private float pinchStartZoom = 1f;
+    private boolean hasFlash;
+    private boolean flashEnabled;
+    private boolean isCapturing;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setStatusBarColor(BLACK);
+        getWindow().setNavigationBarColor(BLACK);
+        cameraManager = (CameraManager) getSystemService(CAMERA_SERVICE);
+        buildInterface();
+    }
 
-        rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.parseColor(DARK_BG));
-        rootLayout.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+    private void buildInterface() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(BLACK);
+        setContentView(root);
 
         textureView = new TextureView(this);
-        textureView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+        root.addView(textureView, new FrameLayout.LayoutParams(-1, -1));
+        textureView.setSurfaceTextureListener(surfaceTextureListener);
+        textureView.setOnTouchListener((view, event) -> handlePinch(event));
 
-        guideOverlay = new GuideOverlayView(this);
-        guideOverlay.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+        View topShade = new View(this);
+        topShade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xD9000000, 0x00000000}));
+        root.addView(topShade, new FrameLayout.LayoutParams(-1, dp(150), Gravity.TOP));
 
-        statusBadge = new TextView(this);
-        statusBadge.setText("Cam #0");
-        statusBadge.setTextColor(Color.WHITE);
-        statusBadge.setTextSize(11f);
-        statusBadge.setBackground(makePillBg("#B3121216", null, 0, 28f));
-        statusBadge.setPadding(22, 10, 22, 10);
+        View bottomShade = new View(this);
+        bottomShade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{0xF5000000, 0x00000000}));
+        root.addView(bottomShade, new FrameLayout.LayoutParams(-1, dp(310), Gravity.BOTTOM));
 
-        FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        badgeParams.gravity = Gravity.TOP | Gravity.START;
-        badgeParams.topMargin = 56;
-        badgeParams.leftMargin = 20;
+        buildTopControls();
+        buildZoomControls();
+        buildBottomControls();
+    }
 
-        LinearLayout topRightBar = new LinearLayout(this);
-        topRightBar.setOrientation(LinearLayout.HORIZONTAL);
-        topRightBar.setGravity(Gravity.CENTER_VERTICAL);
-        topRightBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        topRightBar.setBackground(makePillBg("#CC121216", "#26FFFFFF", 2, 32f));
-        topRightBar.setPadding(14, 6, 14, 6);
+    private void buildTopControls() {
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(18), dp(12), dp(18), 0);
+        top.setOrientation(LinearLayout.HORIZONTAL);
 
-        FrameLayout.LayoutParams topRightParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        topRightParams.gravity = Gravity.TOP | Gravity.END;
-        topRightParams.topMargin = 54;
-        topRightParams.rightMargin = 20;
+        statusBadge = makeText("AMY CAMERA  •  READY", 11, WHITE, true);
+        statusBadge.setPadding(dp(13), dp(9), dp(13), dp(9));
+        statusBadge.setBackground(round(PANEL, 40, 0x33FFFFFF, 1));
+        top.addView(statusBadge, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        evButton = new Button(this);
-        evButton.setText("EV 0.0");
-        evButton.setTextColor(Color.WHITE);
-        evButton.setTextSize(11f);
-        evButton.setAllCaps(false);
-        evButton.setMinWidth(0);
-        evButton.setMinimumWidth(0);
-        evButton.setBackgroundColor(Color.TRANSPARENT);
-        evButton.setPadding(12, 4, 12, 4);
-        evButton.setOnClickListener(v -> cycleExposure());
+        flashButton = makeText("⚡ OFF", 12, WHITE, true);
+        flashButton.setGravity(Gravity.CENTER);
+        flashButton.setPadding(dp(13), dp(10), dp(13), dp(10));
+        flashButton.setBackground(round(PANEL, 40, 0x33FFFFFF, 1));
+        flashButton.setOnClickListener(v -> toggleFlash());
+        LinearLayout.LayoutParams flashParams = new LinearLayout.LayoutParams(-2, -2);
+        flashParams.leftMargin = dp(8);
+        top.addView(flashButton, flashParams);
 
-        gridToggleButton = new Button(this);
-        gridToggleButton.setText("Grid");
-        gridToggleButton.setTextColor(Color.parseColor(ORANGE));
-        gridToggleButton.setTextSize(11f);
-        gridToggleButton.setAllCaps(false);
-        gridToggleButton.setMinWidth(0);
-        gridToggleButton.setMinimumWidth(0);
-        gridToggleButton.setBackgroundColor(Color.TRANSPARENT);
-        gridToggleButton.setPadding(12, 4, 12, 4);
-        gridToggleButton.setOnClickListener(v -> {
-            showGrid = !showGrid;
-            gridToggleButton.setTextColor(Color.parseColor(showGrid ? ORANGE : "#9EA3AE"));
-            guideOverlay.invalidate();
-        });
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                -1, dp(72), Gravity.TOP);
+        root.addView(top, params);
+    }
 
-        filtersToggleButton = new Button(this);
-        filtersToggleButton.setText("فلاتر");
-        filtersToggleButton.setTextColor(Color.WHITE);
-        filtersToggleButton.setTextSize(11f);
-        filtersToggleButton.setAllCaps(false);
-        filtersToggleButton.setMinWidth(0);
-        filtersToggleButton.setMinimumWidth(0);
-        filtersToggleButton.setBackgroundColor(Color.TRANSPARENT);
-        filtersToggleButton.setPadding(12, 4, 12, 4);
-        filtersToggleButton.setOnClickListener(v -> toggleFiltersDrawer());
+    private void buildZoomControls() {
+        LinearLayout zoomContainer = new LinearLayout(this);
+        zoomContainer.setOrientation(LinearLayout.VERTICAL);
+        zoomContainer.setGravity(Gravity.CENTER);
+        zoomContainer.setPadding(dp(14), dp(8), dp(14), dp(8));
+        zoomContainer.setBackground(round(0xA918191D, 32, 0x44FFFFFF, 1));
 
-        topRightBar.addView(evButton);
-        topRightBar.addView(gridToggleButton);
-        topRightBar.addView(filtersToggleButton);
-
-        zoomBadge = new TextView(this);
-        zoomBadge.setText("1.0x");
-        zoomBadge.setTextColor(Color.parseColor(ORANGE));
-        zoomBadge.setTextSize(12f);
-        zoomBadge.setBackground(makePillBg("#CC121216", null, 0, 22f));
-        zoomBadge.setPadding(20, 6, 20, 6);
-
-        FrameLayout.LayoutParams zoomBadgeParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        zoomBadgeParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        zoomBadgeParams.bottomMargin = 455;
+        zoomBadge = makeText("1.0x", 12, WHITE, true);
+        zoomBadge.setGravity(Gravity.CENTER);
+        zoomContainer.addView(zoomBadge, new LinearLayout.LayoutParams(-1, dp(22)));
 
         quickZoomBar = new LinearLayout(this);
-        quickZoomBar.setOrientation(LinearLayout.HORIZONTAL);
         quickZoomBar.setGravity(Gravity.CENTER);
-        quickZoomBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        quickZoomBar.setBackground(makePillBg("#B3121216", null, 0, 30f));
-        quickZoomBar.setPadding(10, 6, 10, 6);
+        quickZoomBar.setOrientation(LinearLayout.HORIZONTAL);
+        zoomContainer.addView(quickZoomBar, new LinearLayout.LayoutParams(-1, dp(38)));
+        refreshZoomButtons();
 
-        FrameLayout.LayoutParams quickZoomParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        quickZoomParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        quickZoomParams.bottomMargin = 390;
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                -2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        params.bottomMargin = dp(226);
+        root.addView(zoomContainer, params);
+    }
 
-        float[] opticalZooms = {0.6f, 1.0f, 2.0f, 3.0f, 6.0f};
-        for (float z : opticalZooms) {
-            Button zBtn = new Button(this);
-            String label = (z == (int) z) ? ((int) z) + "x" : z + "x";
-            zBtn.setText(label);
-            zBtn.setTextColor(z == 1.0f ? Color.parseColor(ORANGE) : Color.WHITE);
-            zBtn.setTextSize(11f);
-            zBtn.setAllCaps(false);
-            zBtn.setMinWidth(0);
-            zBtn.setMinimumWidth(0);
-            zBtn.setBackground(makePillBg("#801D1E24", null, 0, 20f));
-            zBtn.setPadding(16, 6, 16, 6);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            lp.setMargins(5, 0, 5, 0);
-            zBtn.setLayoutParams(lp);
-            zBtn.setOnClickListener(v -> applyZoom(z));
-            quickZoomBar.addView(zBtn);
-        }
+    private void buildBottomControls() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(18), dp(18), dp(18), dp(28));
+        panel.setBackground(round(0xD916171B, 30, 0x22FFFFFF, 1));
 
-        digitalZoomSeekBar = new SeekBar(this);
-        digitalZoomSeekBar.setMax(109);
-        digitalZoomSeekBar.setProgress(0);
+        TextView mode = makeText("PHOTO     ·     AUTO", 11, 0xFFE7E7E7, true);
+        mode.setGravity(Gravity.CENTER);
+        panel.addView(mode, new LinearLayout.LayoutParams(-1, dp(25)));
 
-        FrameLayout.LayoutParams seekParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        seekParams.gravity = Gravity.BOTTOM;
-        seekParams.bottomMargin = 338;
-        seekParams.leftMargin = 48;
-        seekParams.rightMargin = 48;
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(-1, dp(94));
+        controlsParams.topMargin = dp(7);
+        panel.addView(controls, controlsParams);
 
-        digitalZoomSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser) {
-                    applyZoom(11.0f + progress);
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-                filterDrawerContainer = new LinearLayout(this);
-        filterDrawerContainer.setOrientation(LinearLayout.VERTICAL);
-        filterDrawerContainer.setGravity(Gravity.CENTER_HORIZONTAL);
-        filterDrawerContainer.setBackground(makePillBg("#E6101014", "#26FFFFFF", 2, 36f));
-        filterDrawerContainer.setPadding(16, 14, 16, 16);
-        filterDrawerContainer.setVisibility(View.GONE);
-
-        FrameLayout.LayoutParams drawerParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        drawerParams.gravity = Gravity.BOTTOM;
-        drawerParams.bottomMargin = 165;
-        drawerParams.leftMargin = 16;
-        drawerParams.rightMargin = 16;
-
-        TextView drawerTitle = new TextView(this);
-        drawerTitle.setText("فلاتر");
-        drawerTitle.setTextColor(Color.WHITE);
-        drawerTitle.setTextSize(12f);
-        drawerTitle.setGravity(Gravity.CENTER);
-        drawerTitle.setPadding(0, 0, 0, 10);
-
-        filterCardsRow = new LinearLayout(this);
-        filterCardsRow.setOrientation(LinearLayout.HORIZONTAL);
-        filterCardsRow.setGravity(Gravity.CENTER);
-        filterCardsRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-
-        String[][] filterItems = {
-                {"ORIGINAL", "الأصلي", "#18191E"},
-                {"SPRING_BLOOM", "زهرة الربيع", "#1D2430"},
-                {"NEON_800T", "نيون", "#1A1216"},
-                {"WARM_FILM", "دافئ", "#261C14"},
-                {"BW_MONO", "أبيض وأسود", "#1B1B1F"}
-        };
-
-        for (String[] item : filterItems) {
-            String key = item[0];
-            String label = item[1];
-            String swatchHex = item[2];
-
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            cardLp.setMargins(8, 0, 8, 0);
-            card.setLayoutParams(cardLp);
-
-            TextView box = new TextView(this);
-            box.setText(key.equals("SPRING_BLOOM") ? "Portra" : (key.equals("NEON_800T") ? "800T" : ""));
-            box.setTextColor(Color.parseColor("#FFB703"));
-            box.setTextSize(9f);
-            box.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            box.setPadding(6, 6, 6, 8);
-            int boxSize = 110;
-            box.setLayoutParams(new LinearLayout.LayoutParams(boxSize, boxSize));
-            boolean isActive = key.equals(selectedFilter);
-            box.setBackground(makePillBg(swatchHex, isActive ? ORANGE : "#33FFFFFF", isActive ? 4 : 2, 24f));
-
-            TextView title = new TextView(this);
-            title.setText(label);
-            title.setTextColor(isActive ? Color.parseColor(ORANGE) : Color.WHITE);
-            title.setTextSize(10f);
-            title.setPadding(0, 6, 0, 0);
-
-            card.addView(box);
-            card.addView(title);
-            card.setOnClickListener(v -> selectFilter(key, label));
-            filterCardsRow.addView(card);
-        }
-
-        filterDrawerContainer.addView(drawerTitle);
-        filterDrawerContainer.addView(filterCardsRow);
-
-        shutterButton = new Button(this);
-        shutterButton.setText("");
-        shutterButton.setAllCaps(false);
-
-        GradientDrawable shutterBg = new GradientDrawable();
-        shutterBg.setShape(GradientDrawable.OVAL);
-        shutterBg.setColor(Color.parseColor(ORANGE));
-        shutterBg.setStroke(8, Color.parseColor("#55FF7A00"));
-        shutterButton.setBackground(shutterBg);
-
-        int shutterSize = 165;
-        FrameLayout.LayoutParams shutterParams = new FrameLayout.LayoutParams(shutterSize, shutterSize);
-        shutterParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        shutterParams.bottomMargin = 140;
-        shutterButton.setOnClickListener(v -> takePicture());
-
-        switchCameraButton = new Button(this);
-        switchCameraButton.setText("↻");
-        switchCameraButton.setTextColor(Color.WHITE);
-        switchCameraButton.setTextSize(18f);
-        switchCameraButton.setAllCaps(false);
-        switchCameraButton.setBackground(makePillBg("#B31A1B20", null, 0, 60f));
-
-        int sideBtnSize = 105;
-        FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(sideBtnSize, sideBtnSize);
-        switchParams.gravity = Gravity.BOTTOM | Gravity.START;
-        switchParams.bottomMargin = 170;
-        switchParams.leftMargin = 64;
-        switchCameraButton.setOnClickListener(v -> switchCamera());
-
-        lastThumbView = new TextView(this);
-        lastThumbView.setText("IMG");
-        lastThumbView.setTextColor(Color.WHITE);
-        lastThumbView.setTextSize(10f);
+        FrameLayout recentSlot = new FrameLayout(this);
+        lastThumbView = makeText("▧", 25, WHITE, false);
         lastThumbView.setGravity(Gravity.CENTER);
-        lastThumbView.setBackground(makePillBg("#CC1A1B20", "#44FFFFFF", 2, 22f));
+        lastThumbView.setBackground(round(0x553B3B40, 60, 0x66FFFFFF, 1));
+        FrameLayout.LayoutParams recentParams = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER);
+        recentSlot.addView(lastThumbView, recentParams);
+        lastThumbView.setOnClickListener(v -> openLastPhoto());
+        controls.addView(recentSlot, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        FrameLayout.LayoutParams thumbParams = new FrameLayout.LayoutParams(sideBtnSize, sideBtnSize);
-        thumbParams.gravity = Gravity.BOTTOM | Gravity.END;
-        thumbParams.bottomMargin = 170;
-        thumbParams.rightMargin = 64;
-        lastThumbView.setOnClickListener(v -> openLastPhotoOrGallery());
+        FrameLayout shutterSlot = new FrameLayout(this);
+        View shutterOuter = new View(this);
+        shutterOuter.setBackground(round(0x22FFFFFF, 100, WHITE, 4));
+        FrameLayout.LayoutParams outerParams = new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.CENTER);
+        shutterSlot.addView(shutterOuter, outerParams);
+        View shutterInner = new View(this);
+        shutterInner.setBackground(round(WHITE, 100, WHITE, 1));
+        FrameLayout.LayoutParams innerParams = new FrameLayout.LayoutParams(dp(62), dp(62), Gravity.CENTER);
+        shutterSlot.addView(shutterInner, innerParams);
+        shutterSlot.setOnClickListener(v -> takePicture());
+        controls.addView(shutterSlot, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        modeBar = new LinearLayout(this);
-        modeBar.setOrientation(LinearLayout.HORIZONTAL);
-        modeBar.setGravity(Gravity.CENTER);
-        modeBar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        modeBar.setBackgroundColor(Color.parseColor("#CC08090C"));
-        modeBar.setPadding(12, 14, 12, 24);
+        FrameLayout switchSlot = new FrameLayout(this);
+        TextView switchIcon = makeText("↻", 31, WHITE, false);
+        switchIcon.setGravity(Gravity.CENTER);
+        switchIcon.setBackground(round(0x553B3B40, 60, 0x66FFFFFF, 1));
+        FrameLayout.LayoutParams switchParams = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER);
+        switchSlot.addView(switchIcon, switchParams);
+        switchSlot.setOnClickListener(v -> switchCamera());
+        controls.addView(switchSlot, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        FrameLayout.LayoutParams modeBarParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        modeBarParams.gravity = Gravity.BOTTOM;
+        TextView footer = makeText("AMY  /  CAMERA STUDIO", 9, 0x99FFFFFF, true);
+        footer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(-1, dp(18));
+        footerParams.topMargin = dp(8);
+        panel.addView(footer, footerParams);
 
-        String[][] modes = {
-                {"PRO", "الوضع"},
-                {"VIDEO", "الفيديو"},
-                {"PHOTO", "صورة"},
-                {"PORTRAIT", "صورة شخصية"}
-        };
-        for (String[] m : modes) {
-            String mKey = m[0];
-            String mLabel = m[1];
-            Button mBtn = new Button(this);
-            mBtn.setText(mLabel);
-            boolean active = mKey.equals(currentMode);
-            mBtn.setTextColor(active ? Color.parseColor(ORANGE) : Color.WHITE);
-            mBtn.setTextSize(12f);
-            mBtn.setAllCaps(false);
-            mBtn.setMinWidth(0);
-            mBtn.setMinimumWidth(0);
-            mBtn.setBackground(active ? makePillBg("#33FF7A00", null, 0, 26f) : null);
-            if (!active) {
-                mBtn.setBackgroundColor(Color.TRANSPARENT);
-            }
-            mBtn.setPadding(18, 6, 18, 6);
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            mlp.setMargins(6, 0, 6, 0);
-            mBtn.setLayoutParams(mlp);
-            mBtn.setOnClickListener(v -> selectMode(mKey, mLabel));
-            modeBar.addView(mBtn);
-        }
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                -1, -2, Gravity.BOTTOM);
+        panelParams.setMargins(dp(12), 0, dp(12), dp(8));
+        root.addView(panel, panelParams);
+    }
 
-        rootLayout.addView(textureView);
-        rootLayout.addView(guideOverlay);
-        rootLayout.addView(statusBadge, badgeParams);
-        rootLayout.addView(topRightBar, topRightParams);
-        rootLayout.addView(zoomBadge, zoomBadgeParams);
-        rootLayout.addView(quickZoomBar, quickZoomParams);
-        rootLayout.addView(digitalZoomSeekBar, seekParams);
-        rootLayout.addView(filterDrawerContainer, drawerParams);
-        rootLayout.addView(shutterButton, shutterParams);
-        rootLayout.addView(switchCameraButton, switchParams);
-        rootLayout.addView(lastThumbView, thumbParams);
-        rootLayout.addView(modeBar, modeBarParams);
+    private TextView makeText(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setTypeface(Typeface.DEFAULT, bold ? Typeface.BOLD : Typeface.NORMAL);
+        view.setIncludeFontPadding(false);
+        return view;
+    }
 
-        setContentView(rootLayout);
+    private GradientDrawable round(int color, int radius, int strokeColor, int strokeWidth) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (strokeWidth > 0) drawable.setStroke(dp(strokeWidth), strokeColor);
+        return drawable;
+    }
 
-        cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
-        checkPermissionAndStart();
-    }    private void toggleFiltersDrawer() {
-        showFiltersDrawer = !showFiltersDrawer;
-        if (filterDrawerContainer != null) {
-            filterDrawerContainer.setVisibility(showFiltersDrawer ? View.VISIBLE : View.GONE);
-        }
-        if (filtersToggleButton != null) {
-            filtersToggleButton.setTextColor(Color.parseColor(showFiltersDrawer ? ORANGE : "#FFFFFF"));
+    private int dp(float value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void refreshZoomButtons() {
+        if (quickZoomBar == null) return;
+        quickZoomBar.removeAllViews();
+        float[] options = {0.6f, 1f, 2f, 3f, 6f};
+        for (float value : options) {
+            if (value < minZoom - 0.02f || value > maxZoom + 0.02f) continue;
+            final float zoom = value;
+            TextView button = makeText(formatZoom(value), 12,
+                    Math.abs(currentZoom - value) < 0.06f ? ORANGE : WHITE, true);
+            button.setGravity(Gravity.CENTER);
+            button.setTag(zoom);
+            button.setOnClickListener(v -> applyZoom(zoom));
+            quickZoomBar.addView(button, new LinearLayout.LayoutParams(dp(45), -1));
         }
     }
 
-    private void selectFilter(String key, String label) {
-        selectedFilter = key;
-        String[] keys = {"ORIGINAL", "SPRING_BLOOM", "NEON_800T", "WARM_FILM", "BW_MONO"};
-        String[] swatches = {"#18191E", "#1D2430", "#1A1216", "#261C14", "#1B1B1F"};
-        if (filterCardsRow != null) {
-            for (int i = 0; i < filterCardsRow.getChildCount() && i < keys.length; i++) {
-                View child = filterCardsRow.getChildAt(i);
-                if (child instanceof LinearLayout) {
-                    LinearLayout card = (LinearLayout) child;
-                    boolean active = keys[i].equals(selectedFilter);
-                    if (card.getChildCount() >= 2) {
-                        View box = card.getChildAt(0);
-                        View title = card.getChildAt(1);
-                        box.setBackground(makePillBg(
-                                swatches[i],
-                                active ? ORANGE : "#33FFFFFF",
-                                active ? 4 : 2,
-                                24f
-                        ));
-                        if (title instanceof TextView) {
-                            ((TextView) title).setTextColor(Color.parseColor(active ? ORANGE : "#FFFFFF"));
-                        }
-                    }
+    private String formatZoom(float value) {
+        return (value == (int) value ? ((int) value) : String.format(Locale.US, "%.1f", value)) + "x";
+    }
+
+    private boolean handlePinch(android.view.MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_POINTER_DOWN:
+                if (event.getPointerCount() >= 2) {
+                    pinchStartDistance = fingerDistance(event);
+                    pinchStartZoom = currentZoom;
+                    return true;
                 }
-            }
-        }
-        statusBadge.setText("فلتر: " + label);
-    }
-
-    private void selectMode(String modeKey, String modeLabel) {
-        currentMode = modeKey;
-        String[] modeKeys = {"PRO", "VIDEO", "PHOTO", "PORTRAIT"};
-        if (modeBar != null) {
-            for (int i = 0; i < modeBar.getChildCount() && i < modeKeys.length; i++) {
-                View v = modeBar.getChildAt(i);
-                if (v instanceof Button) {
-                    Button b = (Button) v;
-                    boolean active = modeKeys[i].equals(currentMode);
-                    b.setTextColor(Color.parseColor(active ? ORANGE : "#FFFFFF"));
-                    if (active) {
-                        b.setBackground(makePillBg("#33FF7A00", null, 0, 26f));
-                    } else {
-                        b.setBackgroundColor(Color.TRANSPARENT);
-                    }
+                break;
+            case android.view.MotionEvent.ACTION_MOVE:
+                if (event.getPointerCount() >= 2 && pinchStartDistance > 0f) {
+                    float distance = fingerDistance(event);
+                    applyZoom(pinchStartZoom * distance / pinchStartDistance);
+                    return true;
                 }
-            }
+                break;
+            case android.view.MotionEvent.ACTION_POINTER_UP:
+            case android.view.MotionEvent.ACTION_CANCEL:
+                pinchStartDistance = 0f;
+                return true;
         }
-        statusBadge.setText(modeLabel);
+        return event.getPointerCount() > 1;
     }
 
-    private void cycleExposure() {
-        evIndex = (evIndex + 1) % evSteps.length;
-        int step = evSteps[evIndex];
-        float evVal = step * 0.5f;
-        if (evButton != null) {
-            String sign = evVal > 0 ? "+" : "";
-            evButton.setText(String.format(Locale.US, "EV %s%.1f", sign, evVal));
-            evButton.setTextColor(Color.parseColor(step == 0 ? "#FFFFFF" : ORANGE));
-        }
+    private float fingerDistance(android.view.MotionEvent event) {
+        float x = event.getX(0) - event.getX(1);
+        float y = event.getY(0) - event.getY(1);
+        return (float) Math.sqrt(x * x + y * y);
+    }
 
-        if (cameraDevice == null || captureSession == null || previewRequestBuilder == null || cameraId == null) {
+    private void toggleFlash() {
+        if (!hasFlash) {
+            setStatus("FLASH NOT AVAILABLE");
             return;
         }
-        try {
-            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(cameraId);
-            android.util.Range<Integer> range = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
-            if (range != null) {
-                int clamped = Math.max(range.getLower(), Math.min(range.getUpper(), step));
-                previewRequestBuilder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clamped);
-                captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, backgroundHandler);
+        flashEnabled = !flashEnabled;
+        flashButton.setText(flashEnabled ? "⚡ ON" : "⚡ OFF");
+        flashButton.setTextColor(flashEnabled ? ORANGE : WHITE);
+    }
+
+    private void setStatus(String message) {
+        if (statusBadge != null) statusBadge.setText(message);
             }
-        } catch (CameraAccessException ignored) {
-        }
-    }
-
-    private byte[] processImageFilter(byte[] jpegBytes) {
-        if ("ORIGINAL".equals(selectedFilter)) {
-            return jpegBytes;
-        }
-        Bitmap src = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
-        if (src == null) {
-            return jpegBytes;
-        }
-        Bitmap out = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(out);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ColorMatrix cm = new ColorMatrix();
-
-        if ("BW_MONO".equals(selectedFilter)) {
-            cm.setSaturation(0f);
-        } else if ("SPRING_BLOOM".equals(selectedFilter)) {
-            ColorMatrix sat = new ColorMatrix();
-            sat.setSaturation(1.12f);
-            ColorMatrix warm = new ColorMatrix(new float[]{
-                    1.08f, 0f, 0f, 0f, 10f,
-                    0f, 1.04f, 0f, 0f, 6f,
-                    0f, 0f, 0.96f, 0f, 4f,
-                    0f, 0f, 0f, 1f, 0f
-            });
-            sat.postConcat(warm);
-            cm = sat;
-        } else if ("NEON_800T".equals(selectedFilter)) {
-            cm.set(new float[]{
-                    1.22f, 0f, 0.08f, 0f, -8f,
-                    0f, 1.05f, 0.06f, 0f, -4f,
-                    0.06f, 0f, 1.28f, 0f, 10f,
-                    0f, 0f, 0f, 1f, 0f
-            });
-        } else if ("WARM_FILM".equals(selectedFilter)) {
-            cm.set(new float[]{
-                    1.16f, 0f, 0f, 0f, 12f,
-                    0f, 1.03f, 0f, 0f, 4f,
-                    0f, 0f, 0.88f, 0f, -8f,
-                    0f, 0f, 0f, 1f, 0f
-            });
-        }
-
-        paint.setColorFilter(new ColorMatrixColorFilter(cm));
-        canvas.drawBitmap(src, 0f, 0f, paint);
-
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        out.compress(Bitmap.CompressFormat.JPEG, 95, baos);
-        src.recycle();
-        out.recycle();
-        return baos.toByteArray();
-    }
-
-    private void openLastPhotoOrGallery() {
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        if (lastSavedUri != null) {
-            intent.setDataAndType(lastSavedUri, "image/*");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } else {
-            intent.setType("image/*");
-            intent.setAction(Intent.ACTION_PICK);
-        }
-        try {
-            startActivity(intent);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static class GuideOverlayView extends View {
-        private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint crossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        GuideOverlayView(Context context) {
-            super(context);
-            linePaint.setColor(Color.parseColor("#55FFFFFF"));
-            linePaint.setStyle(Paint.Style.STROKE);
-            linePaint.setStrokeWidth(2f);
-            linePaint.setPathEffect(new DashPathEffect(new float[]{12f, 8f}, 0f));
-
-            crossPaint.setColor(Color.parseColor("#AAFFFFFF"));
-            crossPaint.setStrokeWidth(3f);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = getWidth();
-            int h = getHeight();
-            float cx = w / 2f;
-            float cy = h / 2f;
-            float arm = 26f;
-
-            canvas.drawLine(cx - arm, cy, cx + arm, cy, crossPaint);
-            canvas.drawLine(cx, cy - arm, cx, cy + arm, crossPaint);
-
-            if (!((MainActivity) getContext()).showGrid) {
-                return;
-            }
-            float w3 = w / 3f;
-            float h3 = h / 3f;
-            canvas.drawLine(w3, 0, w3, h, linePaint);
-            canvas.drawLine(w3 * 2, 0, w3 * 2, h, linePaint);
-            canvas.drawLine(0, h3, w, h3, linePaint);
-            canvas.drawLine(0, h3 * 2, w, h3 * 2, linePaint);
-        }
-    }
-        private void applyZoom(float zoomValue) {
-        currentZoom = Math.max(minZoom, Math.min(maxZoom, zoomValue));
-        String text = (currentZoom == (int) currentZoom)
-                ? ((int) currentZoom) + "x"
-                : String.format(Locale.US, "%.1fx", currentZoom);
-        if (zoomBadge != null) {
-            zoomBadge.setText(text);
-        }
-
-        if (quickZoomBar != null) {
-            float[] opticalZooms = {0.6f, 1.0f, 2.0f, 3.0f, 6.0f};
-            for (int i = 0; i < quickZoomBar.getChildCount() && i < opticalZooms.length; i++) {
-                View child = quickZoomBar.getChildAt(i);
-                if (child instanceof Button) {
-                    boolean active = Math.abs(opticalZooms[i] - currentZoom) < 0.05f;
-                    ((Button) child).setTextColor(Color.parseColor(active ? ORANGE : "#FFFFFF"));
-                }
-            }
-        }
-
-        if (cameraDevice == null || captureSession == null || previewRequestBuilder == null || cameraId == null) {
-            return;
-        }
-
-        try {
-            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(cameraId);
-            Rect activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
-            if (activeArray == null) {
-                return;
-            }
-
-            float effectiveZoom = Math.max(1.0f, currentZoom);
-            int cropWidth = (int) (activeArray.width() / effectiveZoom);
-            int cropHeight = (int) (activeArray.height() / effectiveZoom);
-            int cropX = (activeArray.width() - cropWidth) / 2;
-            int cropY = (activeArray.height() - cropHeight) / 2;
-            Rect cropRect = new Rect(cropX, cropY, cropX + cropWidth, cropY + cropHeight);
-
-            previewRequestBuilder.set(CaptureRequest.SCALER_CROP_REGION, cropRect);
-            captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, backgroundHandler);
-        } catch (CameraAccessException ignored) {
-        }
-    }
 
     private void checkPermissionAndStart() {
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            startBackgroundThread();
-            if (textureView.isAvailable()) {
-                setupAndOpenCamera(textureView.getWidth(), textureView.getHeight());
-            } else {
-                textureView.setSurfaceTextureListener(surfaceTextureListener);
-            }
+        ArrayList<String> required = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            required.add(Manifest.permission.CAMERA);
+        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            required.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        }
+        if (!required.isEmpty()) {
+            requestPermissions(required.toArray(new String[0]), CAMERA_REQ_CODE);
         } else {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQ_CODE);
+            startCameraWhenReady();
         }
     }
 
-    private final TextureView.SurfaceTextureListener surfaceTextureListener = new TextureView.SurfaceTextureListener() {
+    private void startCameraWhenReady() {
+        startBackgroundThread();
+        if (textureView != null && textureView.isAvailable()) {
+            openCamera(textureView.getWidth(), textureView.getHeight());
+        } else if (textureView != null) {
+            textureView.setSurfaceTextureListener(surfaceTextureListener);
+        }
+    }
+
+    private final TextureView.SurfaceTextureListener surfaceTextureListener =
+            new TextureView.SurfaceTextureListener() {
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
-            setupAndOpenCamera(width, height);
+            openCamera(width, height);
         }
 
         @Override
         public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+            configureTransform(width, height);
         }
 
         @Override
@@ -732,90 +368,104 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void onSurfaceTextureUpdated(SurfaceTexture surface) {
-        }
+        public void onSurfaceTextureUpdated(SurfaceTexture surface) { }
     };
 
-    private void switchCamera() {
-        if (cameraIdsList == null || cameraIdsList.length <= 1) {
-            statusBadge.setText("No extra cam");
-            return;
-        }
-        closeCamera();
-        currentCameraIndex = (currentCameraIndex + 1) % cameraIdsList.length;
-        setupAndOpenCamera(textureView.getWidth(), textureView.getHeight());
-    }
-
-    private void setupAndOpenCamera(int width, int height) {
+    private void openCamera(int width, int height) {
+        if (cameraDevice != null || backgroundHandler == null) return;
         try {
-            cameraIdsList = cameraManager.getCameraIdList();
-            if (cameraIdsList.length == 0) {
-                statusBadge.setText("No camera");
-                return;
-            }
-
-            if (currentCameraIndex < 0 || currentCameraIndex >= cameraIdsList.length) {
-                currentCameraIndex = findInitialBackCameraIndex(cameraIdsList);
-            }
-            cameraId = cameraIdsList[currentCameraIndex];
-
-            CameraCharacteristics characteristics = cameraManager.getCameraCharacteristics(cameraId);
-            StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-
-            Size[] previewSizes = (map != null) ? map.getOutputSizes(SurfaceTexture.class) : null;
-            previewSize = chooseBestSize(previewSizes, width, height);
-
-            Size[] jpegSizes = (map != null) ? map.getOutputSizes(ImageFormat.JPEG) : null;
-            Size captureSize = chooseLargestSize(jpegSizes);
-
-            if (imageReader != null) {
-                imageReader.close();
-            }
-            imageReader = ImageReader.newInstance(
-                    captureSize.getWidth(),
-                    captureSize.getHeight(),
-                    ImageFormat.JPEG,
-                    2
-            );
-            imageReader.setOnImageAvailableListener(onImageAvailableListener, backgroundHandler);
-
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 return;
             }
+            cameraId = findCameraId(currentFacing);
+            if (cameraId == null) {
+                setStatus("NO CAMERA FOUND");
+                return;
+            }
 
+            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(cameraId);
+            Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+            if (facing != null) currentFacing = facing;
+            Integer orientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            if (orientation != null) sensorOrientation = orientation;
+            Boolean flash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+            hasFlash = flash != null && flash;
+            if (!hasFlash) flashEnabled = false;
+            updateZoomLimits(chars);
+
+            sensorRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            android.hardware.camera2.params.StreamConfigurationMap map =
+                    chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (map == null) {
+                setStatus("STREAM NOT SUPPORTED");
+                return;
+            }
+            Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
+            previewSize = chooseBestSize(previewSizes, width, height);
+            Size[] jpegSizes = map.getOutputSizes(android.graphics.ImageFormat.JPEG);
+            Size captureSize = chooseLargestSize(jpegSizes);
+
+            if (imageReader != null) imageReader.close();
+            imageReader = ImageReader.newInstance(
+                    captureSize.getWidth(), captureSize.getHeight(),
+                    android.graphics.ImageFormat.JPEG, 2);
+            imageReader.setOnImageAvailableListener(onImageAvailableListener, backgroundHandler);
+
+            configureTransform(width, height);
             cameraManager.openCamera(cameraId, stateCallback, backgroundHandler);
-        } catch (CameraAccessException e) {
-            statusBadge.setText("Camera error");
+            runOnUiThread(() -> {
+                if (flashButton != null) {
+                    flashButton.setVisibility(hasFlash ? View.VISIBLE : View.INVISIBLE);
+                }
+                refreshZoomButtons();
+            });
+        } catch (CameraAccessException | SecurityException | IllegalArgumentException e) {
+            setStatus("CAMERA OPEN ERROR");
         }
     }
 
-    private int findInitialBackCameraIndex(String[] ids) {
-        for (int i = 0; i < ids.length; i++) {
-            try {
-                CameraCharacteristics chars = cameraManager.getCameraCharacteristics(ids[i]);
-                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
-                if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                    return i;
-                }
-            } catch (CameraAccessException ignored) {
-            }
+    private String findCameraId(int facing) throws CameraAccessException {
+        String fallback = null;
+        for (String id : cameraManager.getCameraIdList()) {
+            CameraCharacteristics chars = cameraManager.getCameraCharacteristics(id);
+            Integer lensFacing = chars.get(CameraCharacteristics.LENS_FACING);
+            if (fallback == null) fallback = id;
+            if (lensFacing != null && lensFacing == facing) return id;
         }
-        return 0;
+        return fallback;
+    }
+
+    private void updateZoomLimits(CameraCharacteristics chars) {
+        zoomRatioRange = null;
+        minZoom = 1f;
+        maxZoom = 1f;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            zoomRatioRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        }
+        if (zoomRatioRange != null) {
+            minZoom = zoomRatioRange.getLower();
+            maxZoom = zoomRatioRange.getUpper();
+        } else {
+            Float digitalZoom = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+            maxZoom = digitalZoom == null ? 1f : Math.max(1f, digitalZoom);
+        }
+        currentZoom = Math.max(minZoom, Math.min(maxZoom, currentZoom));
     }
 
     private Size chooseBestSize(Size[] choices, int width, int height) {
-        if (choices == null || choices.length == 0) {
-            return new Size(1280, 720);
-        }
-        int targetArea = Math.max(width, 1) * Math.max(height, 1);
+        if (choices == null || choices.length == 0) return new Size(1280, 720);
+        double targetRatio = (double) Math.max(width, height) / Math.max(1, Math.min(width, height));
         Size best = choices[0];
-        long bestDiff = Long.MAX_VALUE;
-
+        double bestDifference = Double.MAX_VALUE;
+        long targetArea = (long) Math.max(width, 1) * Math.max(height, 1);
         for (Size option : choices) {
+            double ratio = (double) Math.max(option.getWidth(), option.getHeight())
+                    / Math.max(1, Math.min(option.getWidth(), option.getHeight()));
+            double difference = Math.abs(ratio - targetRatio);
             long area = (long) option.getWidth() * option.getHeight();
-            long diff = Math.abs(area - targetArea);
-            if (diff < bestDiff) {
-                bestDiff = diff;
+            if (difference < bestDifference
+                    || (Math.abs(difference - bestDifference) < 0.01 && area >= targetArea)) {
+                bestDifference = difference;
                 best = option;
             }
         }
@@ -823,244 +473,314 @@ public class MainActivity extends Activity {
     }
 
     private Size chooseLargestSize(Size[] choices) {
-        if (choices == null || choices.length == 0) {
-            return new Size(1920, 1080);
-        }
+        if (choices == null || choices.length == 0) return new Size(1920, 1080);
         Size largest = choices[0];
-        long maxArea = (long) largest.getWidth() * largest.getHeight();
-        for (Size option : choices) {
-            long area = (long) option.getWidth() * option.getHeight();
-            if (area > maxArea) {
-                maxArea = area;
-                largest = option;
+        long largestArea = (long) largest.getWidth() * largest.getHeight();
+        for (Size size : choices) {
+            long area = (long) size.getWidth() * size.getHeight();
+            if (area > largestArea) {
+                largest = size;
+                largestArea = area;
             }
         }
         return largest;
+    }
+
+    private void configureTransform(int viewWidth, int viewHeight) {
+        if (textureView == null || previewSize == null || viewWidth == 0 || viewHeight == 0) return;
+        int rotation = getWindowManager().getDefaultDisplay().getRotation();
+        Matrix matrix = new Matrix();
+        RectF viewRect = new RectF(0, 0, viewWidth, viewHeight);
+        RectF bufferRect = new RectF(0, 0, previewSize.getHeight(), previewSize.getWidth());
+        float centerX = viewRect.centerX();
+        float centerY = viewRect.centerY();
+        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY());
+        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL);
+        float scale = Math.max((float) viewHeight / previewSize.getHeight(),
+                (float) viewWidth / previewSize.getWidth());
+        matrix.postScale(scale, scale, centerX, centerY);
+        matrix.postRotate(90f * (rotation - 2), centerX, centerY);
+        textureView.setTransform(matrix);
     }
 
     private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
         @Override
         public void onOpened(CameraDevice camera) {
             cameraDevice = camera;
-            createCameraPreviewSession();
+            createPreviewSession();
         }
 
         @Override
         public void onDisconnected(CameraDevice camera) {
             camera.close();
-            cameraDevice = null;
-            runOnUiThread(() -> statusBadge.setText("Disconnected"));
+            if (cameraDevice == camera) cameraDevice = null;
+            runOnUiThread(() -> setStatus("CAMERA DISCONNECTED"));
         }
 
         @Override
         public void onError(CameraDevice camera, int error) {
             camera.close();
-            cameraDevice = null;
-            runOnUiThread(() -> statusBadge.setText("Error " + error));
+            if (cameraDevice == camera) cameraDevice = null;
+            runOnUiThread(() -> setStatus("CAMERA ERROR " + error));
         }
     };
 
-    private void createCameraPreviewSession() {
+    private void createPreviewSession() {
         try {
-            if (cameraDevice == null || !textureView.isAvailable() || imageReader == null) {
-                return;
-            }
-
+            if (cameraDevice == null || !textureView.isAvailable() || imageReader == null) return;
             SurfaceTexture texture = textureView.getSurfaceTexture();
-            if (texture == null) {
-                return;
-            }
-
+            if (texture == null) return;
             if (previewSize != null) {
                 texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
             }
-
-            Surface previewSurface = new Surface(texture);
-            Surface captureSurface = imageReader.getSurface();
-
+            previewSurface = new Surface(texture);
             previewRequestBuilder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             previewRequestBuilder.addTarget(previewSurface);
+            previewRequestBuilder.set(CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+            previewRequestBuilder.set(CaptureRequest.CONTROL_AE_MODE,
+                    CaptureRequest.CONTROL_AE_MODE_ON);
 
             cameraDevice.createCaptureSession(
-                    Arrays.asList(previewSurface, captureSurface),
+                    Arrays.asList(previewSurface, imageReader.getSurface()),
                     new CameraCaptureSession.StateCallback() {
-                        @Override
-                        public void onConfigured(CameraCaptureSession session) {
-                            if (cameraDevice == null) {
-                                return;
-                            }
-                            captureSession = session;
-                            try {
-                                previewRequestBuilder.set(
-                                        CaptureRequest.CONTROL_AF_MODE,
-                                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                                );
-                                CaptureRequest previewRequest = previewRequestBuilder.build();
-                                captureSession.setRepeatingRequest(previewRequest, null, backgroundHandler);
-                                runOnUiThread(() -> statusBadge.setText("Cam #" + cameraId));
-                            } catch (CameraAccessException e) {
-                                runOnUiThread(() -> statusBadge.setText("Preview failed"));
-                            }
+                @Override
+                public void onConfigured(CameraCaptureSession session) {
+                    if (cameraDevice == null) {
+                        session.close();
+                        return;
+                    }
+                    captureSession = session;
+                    runOnUiThread(() -> {
+                        try {
+                            refreshZoomButtons();
+                            applyZoom(currentZoom);
+                            setStatus("AMY CAMERA  •  READY");
+                        } catch (Exception e) {
+                            setStatus("PREVIEW ERROR");
                         }
+                    });
+                }
 
-                        @Override
-                        public void onConfigureFailed(CameraCaptureSession session) {
-                            runOnUiThread(() -> statusBadge.setText("Session failed"));
-                        }
-                    },
-                    backgroundHandler
-            );
-        } catch (CameraAccessException e) {
-            runOnUiThread(() -> statusBadge.setText("Session error"));
+                @Override
+                public void onConfigureFailed(CameraCaptureSession session) {
+                    runOnUiThread(() -> setStatus("SESSION FAILED"));
+                }
+            }, backgroundHandler);
+        } catch (CameraAccessException | IllegalStateException e) {
+            runOnUiThread(() -> setStatus("PREVIEW ERROR"));
+        }
+    }
+
+    private void applyZoom(float zoomValue) {
+        currentZoom = Math.max(minZoom, Math.min(maxZoom, zoomValue));
+        if (zoomBadge != null) zoomBadge.setText(formatZoom(currentZoom));
+        if (quickZoomBar != null) {
+            for (int i = 0; i < quickZoomBar.getChildCount(); i++) {
+                View child = quickZoomBar.getChildAt(i);
+                if (child instanceof TextView && child.getTag() instanceof Float) {
+                    float value = (Float) child.getTag();
+                    ((TextView) child).setTextColor(
+                            Math.abs(currentZoom - value) < 0.06f ? ORANGE : WHITE);
+                }
+            }
+        }
+        if (cameraDevice == null || captureSession == null || previewRequestBuilder == null) return;
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatioRange != null) {
+                previewRequestBuilder.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoom);
+            } else if (sensorRect != null) {
+                float effectiveZoom = Math.max(1f, currentZoom);
+                int cropWidth = (int) (sensorRect.width() / effectiveZoom);
+                int cropHeight = (int) (sensorRect.height() / effectiveZoom);
+                int left = sensorRect.left + (sensorRect.width() - cropWidth) / 2;
+                int top = sensorRect.top + (sensorRect.height() - cropHeight) / 2;
+                previewRequestBuilder.set(CaptureRequest.SCALER_CROP_REGION,
+                        new Rect(left, top, left + cropWidth, top + cropHeight));
+            }
+            captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, backgroundHandler);
+        } catch (CameraAccessException | IllegalStateException ignored) { }
+    }
+
+    private void switchCamera() {
+        currentFacing = currentFacing == CameraCharacteristics.LENS_FACING_BACK
+                ? CameraCharacteristics.LENS_FACING_FRONT
+                : CameraCharacteristics.LENS_FACING_BACK;
+        closeCamera();
+        currentZoom = 1f;
+        flashEnabled = false;
+        if (flashButton != null) {
+            flashButton.setText("⚡ OFF");
+            flashButton.setTextColor(WHITE);
+        }
+        if (textureView != null && textureView.isAvailable()) {
+            openCamera(textureView.getWidth(), textureView.getHeight());
         }
     }
 
     private void takePicture() {
-        if (cameraDevice == null || captureSession == null || imageReader == null || isCapturing) {
-            return;
-        }
+        if (cameraDevice == null || captureSession == null || imageReader == null || isCapturing) return;
         isCapturing = true;
-        runOnUiThread(() -> statusBadge.setText("Capturing..."));
-
+        setStatus("CAPTURING PHOTO...");
         try {
             CaptureRequest.Builder captureBuilder =
                     cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             captureBuilder.addTarget(imageReader.getSurface());
-            captureBuilder.set(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-            );
-
-            int rotation = getWindowManager().getDefaultDisplay().getRotation();
-            captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, getJpegOrientation(rotation));
-
-            captureSession.stopRepeating();
+            captureBuilder.set(CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+            captureBuilder.set(CaptureRequest.CONTROL_AE_MODE,
+                    flashEnabled && hasFlash
+                            ? CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                            : CaptureRequest.CONTROL_AE_MODE_ON);
+            captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, getJpegOrientation());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatioRange != null) {
+                captureBuilder.set(CaptureRequest.CONTROL_ZOOM_RATIO, currentZoom);
+            } else if (previewRequestBuilder != null) {
+                Rect crop = previewRequestBuilder.get(CaptureRequest.SCALER_CROP_REGION);
+                if (crop != null) captureBuilder.set(CaptureRequest.SCALER_CROP_REGION, crop);
+            }
             captureSession.capture(captureBuilder.build(), new CameraCaptureSession.CaptureCallback() {
                 @Override
                 public void onCaptureCompleted(CameraCaptureSession session,
                                                CaptureRequest request,
                                                TotalCaptureResult result) {
-                    unlockFocusAndResumePreview();
+                    runOnUiThread(() -> setStatus("SAVING PHOTO..."));
+                }
+
+                @Override
+                public void onCaptureFailed(CameraCaptureSession session,
+                                            CaptureRequest request,
+                                            android.hardware.camera2.CaptureFailure failure) {
+                    isCapturing = false;
+                    runOnUiThread(() -> setStatus("CAPTURE FAILED"));
                 }
             }, backgroundHandler);
-        } catch (CameraAccessException e) {
+        } catch (CameraAccessException | IllegalStateException e) {
             isCapturing = false;
-            runOnUiThread(() -> statusBadge.setText("Capture failed"));
+            setStatus("CAPTURE ERROR");
         }
     }
 
-    private void unlockFocusAndResumePreview() {
-        try {
-            if (captureSession != null && previewRequestBuilder != null) {
-                captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, backgroundHandler);
-            }
-        } catch (CameraAccessException ignored) {
-        } finally {
-            isCapturing = false;
-        }
-    }
-
-    private int getJpegOrientation(int rotation) {
+    private int getJpegOrientation() {
+        int rotation = getWindowManager().getDefaultDisplay().getRotation();
+        int degrees;
         switch (rotation) {
-            case Surface.ROTATION_0:
-                return 90;
-            case Surface.ROTATION_90:
-                return 0;
-            case Surface.ROTATION_180:
-                return 270;
-            case Surface.ROTATION_270:
-                return 180;
-            default:
-                return 90;
+            case Surface.ROTATION_90: degrees = 90; break;
+            case Surface.ROTATION_180: degrees = 180; break;
+            case Surface.ROTATION_270: degrees = 270; break;
+            default: degrees = 0; break;
         }
+        if (currentFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+            return (sensorOrientation - degrees + 360) % 360;
+        }
+        return (sensorOrientation + degrees) % 360;
     }
 
     private final ImageReader.OnImageAvailableListener onImageAvailableListener = reader -> {
         Image image = null;
         try {
-            image = reader.acquireLatestImage();
-            if (image == null) {
-                return;
-            }
+            image = reader.acquireNextImage();
+            if (image == null) return;
             ByteBuffer buffer = image.getPlanes()[0].getBuffer();
             byte[] bytes = new byte[buffer.remaining()];
             buffer.get(bytes);
-
-            byte[] processedBytes = processImageFilter(bytes);
-            boolean saved = saveJpegToGallery(processedBytes);
+            byte[] output = processImageFilter(bytes);
+            boolean saved = saveJpegToGallery(output);
+            isCapturing = false;
             runOnUiThread(() -> {
                 if (saved) {
-                    statusBadge.setText("تم الحفظ");
+                    setStatus("PHOTO SAVED  ✓");
                     if (lastThumbView != null) {
                         lastThumbView.setText("✓");
-                        lastThumbView.setTextColor(Color.parseColor(ORANGE));
+                        lastThumbView.setTextColor(ORANGE);
                     }
                 } else {
-                    statusBadge.setText("تعذر الحفظ");
+                    setStatus("SAVE FAILED");
                 }
             });
+        } catch (Exception e) {
+            isCapturing = false;
+            runOnUiThread(() -> setStatus("IMAGE ERROR"));
         } finally {
-            if (image != null) {
-                image.close();
-            }
+            if (image != null) image.close();
         }
     };
 
-    private boolean saveJpegToGallery(byte[] jpegData) {
-        String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        String fileName = "AmyCamera_" + timeStamp + ".jpg";
+    // نقطة ربط للفلاتر: استبدلها بدالة الفلتر التي تستعملها في مشروعك.
+    private byte[] processImageFilter(byte[] jpegBytes) {
+        return jpegBytes;
+    }
 
+    private boolean saveJpegToGallery(byte[] jpegData) {
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        String fileName = "AmyCamera_" + stamp + ".jpg";
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AmyCamera");
+            values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/AmyCamera");
             values.put(MediaStore.Images.Media.IS_PENDING, 1);
+        } else {
+            File folder = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_PICTURES), "AmyCamera");
+            if (!folder.exists() && !folder.mkdirs()) return false;
+            values.put(MediaStore.Images.Media.DATA, new File(folder, fileName).getAbsolutePath());
         }
 
         Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) {
-            return false;
-        }
-
-        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-            if (out == null) {
-                return false;
-            }
-            out.write(jpegData);
-            out.flush();
-
+        if (uri == null) return false;
+        try (OutputStream output = getContentResolver().openOutputStream(uri)) {
+            if (output == null) throw new IllegalStateException("Cannot open image output");
+            output.write(jpegData);
+            output.flush();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear();
-                values.put(MediaStore.Images.Media.IS_PENDING, 0);
-                getContentResolver().update(uri, values, null, null);
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Images.Media.IS_PENDING, 0);
+                getContentResolver().update(uri, done, null, null);
             }
             lastSavedUri = uri;
             return true;
-        } catch (IOException e) {
+        } catch (Exception e) {
+            getContentResolver().delete(uri, null, null);
             return false;
+        }
+    }
+
+    private void openLastPhoto() {
+        if (lastSavedUri == null) {
+            Toast.makeText(this, "ماكو صورة محفوظة بهالجلسة بعد", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(lastSavedUri, "image/jpeg");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "تعذر فتح الصورة", Toast.LENGTH_SHORT).show();
         }
     }
 
     private void startBackgroundThread() {
-        if (backgroundThread == null) {
-            backgroundThread = new HandlerThread("CameraBackground");
-            backgroundThread.start();
-            backgroundHandler = new Handler(backgroundThread.getLooper());
-        }
+        if (backgroundThread != null) return;
+        backgroundThread = new HandlerThread("AmyCameraBackground");
+        backgroundThread.start();
+        backgroundHandler = new Handler(backgroundThread.getLooper());
     }
 
     private void stopBackgroundThread() {
-        if (backgroundThread != null) {
-            backgroundThread.quitSafely();
-            try {
-                backgroundThread.join();
-                backgroundThread = null;
-                backgroundHandler = null;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+        if (backgroundThread == null) return;
+        backgroundThread.quitSafely();
+        try {
+            backgroundThread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
+        backgroundThread = null;
+        backgroundHandler = null;
     }
 
     private void closeCamera() {
@@ -1075,6 +795,10 @@ public class MainActivity extends Activity {
         if (imageReader != null) {
             imageReader.close();
             imageReader = null;
+        }
+        if (previewSurface != null) {
+            previewSurface.release();
+            previewSurface = null;
         }
     }
 
@@ -1094,15 +818,14 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == CAMERA_REQ_CODE) {
-            if (grantResults != null && grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                checkPermissionAndStart();
-            } else {
-                statusBadge.setText("إذن الكاميرا مطلوب");
-            }
+        if (requestCode != CAMERA_REQ_CODE) return;
+        boolean granted = grantResults.length > 0;
+        for (int result : grantResults) granted &= result == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            startCameraWhenReady();
+        } else {
+            setStatus("CAMERA PERMISSION REQUIRED");
+            Toast.makeText(this, "يجب السماح للكاميرا حتى يعمل التطبيق", Toast.LENGTH_LONG).show();
         }
     }
 }
-
-    
